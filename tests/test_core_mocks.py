@@ -4,7 +4,14 @@ import unittest
 from dataclasses import replace
 
 from agent_core.agent import Agent
-from agent_core.contracts import AgentRequest, AgentResult, ExecutionContext, Message, ToolCall, ToolResult
+from agent_core.contracts import (
+    AgentRequest,
+    AgentResult,
+    ExecutionContext,
+    Message,
+    ToolCall,
+    ToolResult,
+)
 from agent_core.interfaces import Completion, EmbeddingResult, TokenUsage
 from agent_core.tools import ToolExecutor, ToolRegistry
 from tests.mocks.components import (

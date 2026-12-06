@@ -1,12 +1,14 @@
 """Реестр и последовательное выполнение структурированных вызовов инструментов."""
 
+from __future__ import annotations
+
 import asyncio
 import json
 import math
 import re
+from collections.abc import Collection, Iterable, Sequence
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
-from typing import Collection, Iterable, Optional, Sequence
 
 from jsonschema import Draft202012Validator, SchemaError
 from jsonschema.protocols import Validator
@@ -15,10 +17,17 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 
 from .contracts import (
-    ErrorInfo, ExecutionContext, JsonObject, JsonValue, Message, ToolCall,
-    ToolDefinition, ToolHandler, ToolResult,
+    ErrorInfo,
+    ExecutionContext,
+    JsonObject,
+    JsonValue,
+    Message,
+    ToolCall,
+    ToolDefinition,
+    ToolHandler,
+    ToolResult,
 )
-
+from .errors import AsyncTimeoutError
 
 _TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -73,12 +82,12 @@ class ToolRegistry:
             pending[name] = _RegisteredTool(replace(definition, parameters=schema), validator)
         self._tools.update(pending)
 
-    def get(self, name: str) -> Optional[ToolDefinition]:
+    def get(self, name: str) -> ToolDefinition | None:
         entry = self._tools.get(name)
         return entry.snapshot() if entry is not None else None
 
     def definitions(
-        self, *, allowed_names: Optional[Collection[str]] = None,
+        self, *, allowed_names: Collection[str] | None = None,
     ) -> tuple[ToolDefinition, ...]:
         available = None if allowed_names is None else frozenset(allowed_names)
         return tuple(
@@ -138,7 +147,7 @@ class ToolExecutor:
         self._max_result_bytes = max_result_bytes
 
     def definitions(
-        self, *, allowed_names: Optional[Collection[str]] = None,
+        self, *, allowed_names: Collection[str] | None = None,
     ) -> tuple[ToolDefinition, ...]:
         """Вернуть описания инструментов, доступных для задачи."""
         return self._registry.definitions(allowed_names=allowed_names)
@@ -148,7 +157,7 @@ class ToolExecutor:
         call: ToolCall,
         context: ExecutionContext,
         *,
-        allowed_names: Optional[Collection[str]] = None,
+        allowed_names: Collection[str] | None = None,
     ) -> Message:
         """Выполнить один вызов и сформировать сообщение tool для модели."""
         context.check_cancelled()
@@ -169,7 +178,7 @@ class ToolExecutor:
         calls: Sequence[ToolCall],
         context: ExecutionContext,
         *,
-        allowed_names: Optional[Collection[str]] = None,
+        allowed_names: Collection[str] | None = None,
     ) -> tuple[Message, ...]:
         """Выполнить вызовы в порядке ответа модели и связать результаты с их ID."""
         available = None if allowed_names is None else frozenset(allowed_names)
@@ -179,7 +188,7 @@ class ToolExecutor:
         return tuple(results)
 
     async def _execute(
-        self, call: ToolCall, context: ExecutionContext, allowed: Optional[frozenset[str]],
+        self, call: ToolCall, context: ExecutionContext, allowed: frozenset[str] | None,
     ) -> ToolResult:
         entry = self._registry._tools.get(call.name)
         if entry is None:
@@ -216,7 +225,7 @@ class ToolExecutor:
 
         try:
             result = await self._run_handler(entry.definition.handler, arguments, context)
-        except (asyncio.TimeoutError, TimeoutError):
+        except (AsyncTimeoutError, TimeoutError):
             return _failure("tool_timeout", "Истёк тайм-аут выполнения инструмента.")
         except Exception:
             return _failure("tool_error", "Ошибка при выполнении инструмента.")
@@ -235,7 +244,7 @@ class ToolExecutor:
             )
             context.check_cancelled()
             if work not in done:
-                raise asyncio.TimeoutError
+                raise AsyncTimeoutError
             return work.result()
         finally:
             for pending in (work, cancellation):

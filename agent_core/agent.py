@@ -1,17 +1,24 @@
 """Выполнение одной задачи через модель, память и зарегистрированные инструменты."""
 
+from __future__ import annotations
+
 import asyncio
 import logging
+from collections.abc import Collection
 from dataclasses import asdict
-from typing import Collection, Optional
 
 from .contracts import AgentRequest, AgentResult, ErrorInfo, ExecutionContext, JsonValue, Message
 from .errors import AgentError
 from .interfaces import (
-    AgentEvent, ContextInput, ContextManager, EventSink, InstructionLoader, LLMClient, Memory,
+    AgentEvent,
+    ContextInput,
+    ContextManager,
+    EventSink,
+    InstructionLoader,
+    LLMClient,
+    Memory,
 )
 from .tools import ToolExecutor
-
 
 logger = logging.getLogger(__name__)
 
@@ -24,9 +31,9 @@ class Agent:
         *,
         memory: Memory,
         context_manager: ContextManager,
-        instructions: Optional[InstructionLoader] = None,
-        events: Optional[EventSink] = None,
-        allowed_names: Optional[Collection[str]] = None,
+        instructions: InstructionLoader | None = None,
+        events: EventSink | None = None,
+        allowed_names: Collection[str] | None = None,
         max_iterations: int = 8,
     ) -> None:
         if type(max_iterations) is not int or max_iterations < 1:
@@ -41,7 +48,7 @@ class Agent:
         self._max_iterations = max_iterations
 
     async def run(
-        self, request: AgentRequest, *, cancel_event: Optional[asyncio.Event] = None,
+        self, request: AgentRequest, *, cancel_event: asyncio.Event | None = None,
     ) -> AgentResult:
         """Обработать задачу и вернуть её итоговый статус."""
         signal = cancel_event if cancel_event is not None else asyncio.Event()

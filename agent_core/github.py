@@ -1,14 +1,14 @@
 """Подключение официального GitHub MCP Server для чтения."""
 
+from __future__ import annotations
+
 import os
-from typing import Optional
 
 import httpx
 
 from .contracts import JsonObject
 from .mcp import MCPClient, MCPError, StreamableHTTPTransport, register_mcp_tools
 from .tools import ToolRegistry
-
 
 GITHUB_MCP_ENDPOINT = "https://api.githubcopilot.com/mcp/"
 GITHUB_READ_TOOLS = (
@@ -28,7 +28,7 @@ class GitHubMCPClient(MCPClient):
 
 
 def github_mcp_client(
-    http: httpx.AsyncClient, *, token: Optional[str] = None, timeout: float = 20.0,
+    http: httpx.AsyncClient, *, token: str | None = None, timeout: float = 20.0,
 ) -> GitHubMCPClient:
     token = os.environ.get("GITHUB_MCP_TOKEN", "") if token is None else token
     if not token.strip():

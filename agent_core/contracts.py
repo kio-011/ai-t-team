@@ -1,11 +1,14 @@
 """Контракты worker, ядра и обработчиков инструментов."""
 
+from __future__ import annotations
+
 from asyncio import CancelledError, Event
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Literal, Optional, Protocol, Union
+from typing import Literal, Protocol, Union
 
-
-JsonValue = Union[None, bool, int, float, str, list["JsonValue"], dict[str, "JsonValue"]]
+# Рекурсивный алиас вычисляется при импорте и должен работать на Python 3.9.
+JsonValue = Union[None, bool, int, float, str, list["JsonValue"], dict[str, "JsonValue"]]  # noqa: UP007
 JsonObject = dict[str, JsonValue]
 Role = Literal["system", "user", "assistant", "tool"]
 Source = Literal["web", "cli"]
@@ -21,8 +24,8 @@ class AgentRequest:
     task_id: str
     message: str
     source: Source
-    workspace_id: Optional[str] = None
-    traceparent: Optional[str] = None
+    workspace_id: str | None = None
+    traceparent: str | None = None
 
 
 @dataclass(frozen=True)
@@ -34,8 +37,8 @@ class ExecutionContext:
     task_id: str
     source: Source
     cancel_event: Event
-    workspace_id: Optional[str] = None
-    traceparent: Optional[str] = None
+    workspace_id: str | None = None
+    traceparent: str | None = None
 
     def check_cancelled(self) -> None:
         if self.cancel_event.is_set():
@@ -55,8 +58,8 @@ class AgentResult:
     """Итог запуска. При completed задан content, при failed задан error."""
 
     status: AgentStatus
-    content: Optional[str] = None
-    error: Optional[ErrorInfo] = None
+    content: str | None = None
+    error: ErrorInfo | None = None
 
 
 @dataclass(frozen=True)
@@ -73,9 +76,9 @@ class Message:
     """Сообщение диалога. У роли tool идентификатор связывает результат с вызовом."""
 
     role: Role
-    content: Optional[str] = None
+    content: str | None = None
     tool_calls: tuple[ToolCall, ...] = ()
-    tool_call_id: Optional[str] = None
+    tool_call_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -83,7 +86,7 @@ class ToolResult:
     """JSON-данные обработчика или структурированная ошибка."""
 
     data: JsonValue = None
-    error: Optional[ErrorInfo] = None
+    error: ErrorInfo | None = None
 
 
 ToolHandler = Callable[[JsonObject, ExecutionContext], Awaitable[ToolResult]]
@@ -106,7 +109,7 @@ class Agent(Protocol):
         self,
         request: AgentRequest,
         *,
-        cancel_event: Optional[Event] = None,
+        cancel_event: Event | None = None,
     ) -> AgentResult:
         """Обработать одну задачу с поддержкой отмены через cancel_event."""
         ...

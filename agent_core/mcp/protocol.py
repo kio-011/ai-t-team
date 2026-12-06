@@ -1,6 +1,8 @@
 """Контракт транспорта и ошибки MCP."""
 
-from typing import Optional, Protocol
+from __future__ import annotations
+
+from typing import Protocol
 
 from ..contracts import JsonObject
 from ..errors import AgentError
@@ -23,7 +25,7 @@ class MCPSessionExpired(MCPError):
 
 
 class MCPTransport(Protocol):
-    async def send(self, message: JsonObject) -> Optional[JsonObject]:
+    async def send(self, message: JsonObject) -> JsonObject | None:
         """Передать JSON-RPC. Для уведомления вернуть None."""
         ...
 

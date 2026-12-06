@@ -1,21 +1,24 @@
 """Асинхронный клиент OpenAI-совместимых эндпоинтов LiteLLM Proxy."""
 
+from __future__ import annotations
+
 import asyncio
 import math
 import os
 from asyncio import sleep
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from typing import Mapping, Optional, Sequence
 
 import httpx
 
 from .contracts import JsonObject, Message, ToolCall, ToolDefinition
-from .errors import AgentError
+from .errors import AgentError, AsyncTimeoutError
 from .interfaces import Completion, EmbeddingResult, TokenUsage
 
-
+# datetime.UTC доступен с Python 3.11.
+_UTC = timezone.utc  # noqa: UP017
 _RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 _MAX_RETRY_DELAY = 5.0
 
@@ -28,8 +31,8 @@ class LiteLLMError(AgentError):
         code: str,
         message: str,
         *,
-        status_code: Optional[int] = None,
-        retry_after: Optional[float] = None,
+        status_code: int | None = None,
+        retry_after: float | None = None,
     ) -> None:
         super().__init__(code, message)
         self.status_code = status_code
@@ -40,8 +43,8 @@ class LiteLLMError(AgentError):
 class LiteLLMConfig:
     base_url: str
     chat_model: str
-    embedding_model: Optional[str] = None
-    api_key: Optional[str] = field(default=None, repr=False)
+    embedding_model: str | None = None
+    api_key: str | None = field(default=None, repr=False)
     timeout: float = 30.0
     max_retries: int = 1
 
@@ -60,7 +63,7 @@ class LiteLLMConfig:
             raise ValueError("Число повторов LiteLLM должно быть неотрицательным целым числом.")
 
     @classmethod
-    def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "LiteLLMConfig":
+    def from_env(cls, env: Mapping[str, str] | None = None) -> LiteLLMConfig:
         settings = os.environ if env is None else env
         return cls(
             base_url=settings.get("LITELLM_BASE_URL", "http://127.0.0.1:4000/v1"),
@@ -129,7 +132,7 @@ def _assistant_message(raw: object) -> Message:
 
 def _model_and_usage(
     payload: JsonObject, alias: str,
-) -> tuple[str, Optional[TokenUsage]]:
+) -> tuple[str, TokenUsage | None]:
     model = payload.get("model", alias)
     if not isinstance(model, str) or not model:
         raise _invalid_response("LiteLLM вернул некорректное имя модели.")
@@ -181,7 +184,7 @@ def _embeddings(payload: JsonObject, size: int) -> tuple[tuple[float, ...], ...]
     return tuple(vectors[index] for index in range(size))
 
 
-def _retry_after(response: httpx.Response) -> Optional[float]:
+def _retry_after(response: httpx.Response) -> float | None:
     value = response.headers.get("Retry-After")
     if value is None:
         return None
@@ -193,8 +196,8 @@ def _retry_after(response: httpx.Response) -> Optional[float]:
         try:
             date = parsedate_to_datetime(value)
             if date.tzinfo is None:
-                date = date.replace(tzinfo=timezone.utc)
-            return max(0.0, (date - datetime.now(timezone.utc)).total_seconds())
+                date = date.replace(tzinfo=_UTC)
+            return max(0.0, (date - datetime.now(_UTC)).total_seconds())
         except (TypeError, ValueError, OverflowError):
             return None
 
@@ -246,7 +249,7 @@ class LiteLLMClient:
         messages: Sequence[Message],
         *,
         tools: Sequence[ToolDefinition] = (),
-        traceparent: Optional[str] = None,
+        traceparent: str | None = None,
     ) -> Completion:
         payload: JsonObject = {
             "model": self.chat_model,
@@ -284,7 +287,7 @@ class LiteLLMClient:
         return Completion(message, model, usage, finish_reason)
 
     async def embed(
-        self, inputs: Sequence[str], *, traceparent: Optional[str] = None,
+        self, inputs: Sequence[str], *, traceparent: str | None = None,
     ) -> EmbeddingResult:
         alias = self._config.embedding_model
         if not alias:
@@ -298,7 +301,7 @@ class LiteLLMClient:
         return EmbeddingResult(vectors, model, usage)
 
     async def _post(
-        self, path: str, payload: JsonObject, traceparent: Optional[str],
+        self, path: str, payload: JsonObject, traceparent: str | None,
     ) -> JsonObject:
         headers = {"Accept": "application/json"}
         if self._config.api_key:
@@ -321,7 +324,7 @@ class LiteLLMClient:
                     ),
                     timeout=timeout,
                 )
-            except (asyncio.TimeoutError, httpx.TimeoutException):
+            except (AsyncTimeoutError, httpx.TimeoutException):
                 error = LiteLLMError("llm_timeout", "Истёк тайм-аут запроса к LiteLLM.")
                 retryable = True
             except (httpx.NetworkError, httpx.RemoteProtocolError, httpx.ProxyError):

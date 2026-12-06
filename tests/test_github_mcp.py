@@ -13,7 +13,6 @@ from agent_core.mcp import MCPError
 from agent_core.tools import ToolExecutor, ToolRegistry
 from tests.mocks.components import MockCompactor, MockContextManager, MockLLMClient, MockMemory
 
-
 _READ_NAMES = {
     "search_repositories", "list_issues", "issue_read", "list_pull_requests", "pull_request_read",
 }
