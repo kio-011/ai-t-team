@@ -1,0 +1,26 @@
+apiVersion: 1
+
+datasources:
+  - name: Nemo PostgreSQL
+    uid: nemo-pg
+    type: postgres
+    access: proxy
+    url: postgres:5432
+    database: $POSTGRES_DB
+    user: $POSTGRES_USER
+    secureJsonData:
+      password: $POSTGRES_PASSWORD
+    jsonData:
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+    isDefault: true
+    editable: false
+
+  - name: Prometheus
+    uid: nemo-prom
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: false
+    editable: false
