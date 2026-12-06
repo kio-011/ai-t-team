@@ -1,19 +1,25 @@
 """Управляемые тестовые реализации для ядра и смежных компонентов."""
 
+from __future__ import annotations
+
 from collections import deque
-from typing import Mapping, Optional, Sequence, TypeVar, Union
+from collections.abc import Mapping, Sequence
+from typing import TypeVar
 
 from agent_core.contracts import ExecutionContext, Message, ToolDefinition
 from agent_core.interfaces import (
-    AgentEvent, Compactor, Completion, ContextInput, EmbeddingResult,
+    AgentEvent,
+    Compactor,
+    Completion,
+    ContextInput,
+    EmbeddingResult,
 )
-
 
 _Response = TypeVar("_Response", Completion, EmbeddingResult)
 
 
 def _take_response(
-    responses: deque[Union[_Response, Exception]], operation: str,
+    responses: deque[_Response | Exception], operation: str,
 ) -> _Response:
     if not responses:
         raise AssertionError(f"В тесте не задан ответ для {operation}")
@@ -28,25 +34,25 @@ class MockLLMClient:
 
     def __init__(
         self,
-        completions: Sequence[Union[Completion, Exception]] = (),
+        completions: Sequence[Completion | Exception] = (),
         *,
-        embeddings: Sequence[Union[EmbeddingResult, Exception]] = (),
+        embeddings: Sequence[EmbeddingResult | Exception] = (),
         chat_model: str = "mock-chat",
     ) -> None:
         self.chat_model = chat_model
         self._completions = deque(completions)
         self._embeddings = deque(embeddings)
         self.completion_calls: list[
-            tuple[tuple[Message, ...], tuple[ToolDefinition, ...], Optional[str]]
+            tuple[tuple[Message, ...], tuple[ToolDefinition, ...], str | None]
         ] = []
-        self.embedding_calls: list[tuple[tuple[str, ...], Optional[str]]] = []
+        self.embedding_calls: list[tuple[tuple[str, ...], str | None]] = []
 
     async def complete(
         self,
         messages: Sequence[Message],
         *,
         tools: Sequence[ToolDefinition] = (),
-        traceparent: Optional[str] = None,
+        traceparent: str | None = None,
     ) -> Completion:
         self.completion_calls.append((tuple(messages), tuple(tools), traceparent))
         return _take_response(self._completions, "complete()")
@@ -55,7 +61,7 @@ class MockLLMClient:
         self,
         inputs: Sequence[str],
         *,
-        traceparent: Optional[str] = None,
+        traceparent: str | None = None,
     ) -> EmbeddingResult:
         self.embedding_calls.append((tuple(inputs), traceparent))
         return _take_response(self._embeddings, "embed()")
@@ -66,7 +72,7 @@ class MockMemory:
 
     def __init__(
         self,
-        memories: Optional[Mapping[tuple[str, Optional[str]], Sequence[str]]] = None,
+        memories: Mapping[tuple[str, str | None], Sequence[str]] | None = None,
     ) -> None:
         self._history: dict[tuple[str, str], list[Message]] = {}
         self.append_calls: list[tuple[ExecutionContext, tuple[Message, ...]]] = []
@@ -89,7 +95,7 @@ class MockMemory:
 class MockCompactor:
     """Возвращает заданную тестом историю или исходную последовательность."""
 
-    def __init__(self, output: Optional[Sequence[Message]] = None) -> None:
+    def __init__(self, output: Sequence[Message] | None = None) -> None:
         self._output = tuple(output) if output is not None else None
         self.calls: list[tuple[tuple[Message, ...], str, ExecutionContext]] = []
 
@@ -115,7 +121,7 @@ class MockContextManager:
 
 
 class MockInstructionLoader:
-    def __init__(self, instructions: Optional[Mapping[str, Sequence[str]]] = None) -> None:
+    def __init__(self, instructions: Mapping[str, Sequence[str]] | None = None) -> None:
         self._instructions = {
             workspace: tuple(texts) for workspace, texts in (instructions or {}).items()
         }

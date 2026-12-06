@@ -1,13 +1,16 @@
 """JSON-RPC клиент для обнаружения и вызова инструментов MCP."""
 
+from __future__ import annotations
+
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from itertools import count
-from typing import Awaitable, Callable, Optional, TypeVar
+from typing import TypeVar
 
 from ..contracts import JsonObject
+from ..errors import AsyncTimeoutError
 from .protocol import MCPError, MCPRPCError, MCPSessionExpired, MCPTransport, invalid_response
-
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 _Result = TypeVar("_Result")
@@ -25,7 +28,7 @@ class MCPClient:
         self._transport = transport
         self._ids = count(1)
         self._lock = asyncio.Lock()
-        self._version: Optional[str] = None
+        self._version: str | None = None
         self._has_tools = False
 
     async def initialize(self) -> str:
@@ -57,7 +60,7 @@ class MCPClient:
         self._has_tools = isinstance(capabilities.get("tools"), dict)
         self._version = version
 
-    async def _notify(self, method: str, params: Optional[JsonObject] = None) -> None:
+    async def _notify(self, method: str, params: JsonObject | None = None) -> None:
         message: JsonObject = {"jsonrpc": "2.0", "method": method}
         if params is not None:
             message["params"] = params
@@ -71,7 +74,7 @@ class MCPClient:
             )
         except MCPSessionExpired:
             self._version = None
-        except (MCPError, asyncio.TimeoutError):
+        except (MCPError, AsyncTimeoutError):
             pass
 
     async def _rpc(self, method: str, params: JsonObject) -> JsonObject:

@@ -4,12 +4,25 @@ import unittest
 from dataclasses import replace
 
 from agent_core.agent import Agent
-from agent_core.contracts import AgentRequest, AgentResult, Message, ToolCall, ToolDefinition, ToolResult
+from agent_core.contracts import (
+    AgentRequest,
+    AgentResult,
+    Message,
+    ToolCall,
+    ToolDefinition,
+    ToolResult,
+)
 from agent_core.errors import AgentError
 from agent_core.interfaces import Completion
 from agent_core.litellm import LiteLLMError
 from agent_core.tools import ToolExecutor, ToolRegistry
-from tests.mocks.components import MockCompactor, MockContextManager, MockEventSink, MockLLMClient, MockMemory
+from tests.mocks.components import (
+    MockCompactor,
+    MockContextManager,
+    MockEventSink,
+    MockLLMClient,
+    MockMemory,
+)
 from tests.mocks.tools import MockToolHandler
 
 

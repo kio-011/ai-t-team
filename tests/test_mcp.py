@@ -15,7 +15,6 @@ from agent_core.mcp import (
 )
 from agent_core.tools import ToolExecutor, ToolRegistry
 
-
 _VERSION = "2025-11-25"
 
 
@@ -297,7 +296,7 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(status=status):
                 hosts = []
 
-                def gateway(request):
+                def gateway(request, *, hosts=hosts, status=status):
                     hosts.append(request.url.host)
                     return httpx.Response(status, headers={"Location": "https://other.test/mcp"})
 
@@ -417,7 +416,7 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
     async def test_rejects_non_json_constants_and_oversized_messages(self):
         for body in (b'{"jsonrpc":"2.0","id":1,"result":NaN}', b"x" * 65):
             with self.subTest(body=body):
-                def gateway(request):
+                def gateway(request, *, body=body):
                     return httpx.Response(
                         200, content=body, headers={"Content-Type": "application/json"},
                     )

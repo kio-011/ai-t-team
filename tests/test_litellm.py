@@ -192,7 +192,7 @@ class LiteLLMTests(unittest.IsolatedAsyncioTestCase):
         )
         for data in cases:
             with self.subTest(data=data):
-                def gateway(request):
+                def gateway(request, *, data=data):
                     return httpx.Response(200, json={"data": data})
 
                 with self.assertRaises(LiteLLMError) as ctx:
@@ -255,7 +255,7 @@ class LiteLLMTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(status=status, provider_code=provider_code):
                 requests = []
 
-                def gateway(request):
+                def gateway(request, *, requests=requests, status=status, provider_code=provider_code):
                     requests.append(request)
                     return httpx.Response(status, json={
                         "error": {"type": provider_code, "message": "fixture-secret"},
@@ -285,7 +285,7 @@ class LiteLLMTests(unittest.IsolatedAsyncioTestCase):
         for response, code in cases:
             with self.subTest(code=code):
                 with self.assertRaises(LiteLLMError) as ctx:
-                    await self.client(lambda request: response).complete(self.prompt)
+                    await self.client(lambda request, response=response: response).complete(self.prompt)
                 self.assertEqual(ctx.exception.info.code, code)
 
     async def test_request_timeout_cancels_waiting_transport(self):

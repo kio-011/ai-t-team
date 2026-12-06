@@ -2,9 +2,16 @@
 
 import hashlib
 import re
-from typing import Collection
+from collections.abc import Collection
 
-from ..contracts import ErrorInfo, ExecutionContext, JsonObject, ToolDefinition, ToolHandler, ToolResult
+from ..contracts import (
+    ErrorInfo,
+    ExecutionContext,
+    JsonObject,
+    ToolDefinition,
+    ToolHandler,
+    ToolResult,
+)
 from ..tools import ToolRegistry
 from .client import MCPClient
 from .protocol import MCPError

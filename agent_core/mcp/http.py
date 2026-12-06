@@ -1,19 +1,22 @@
 """Транспорт MCP поверх Streamable HTTP."""
 
+from __future__ import annotations
+
 import asyncio
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping, Optional, Union
 
 import httpx
 
 from ..contracts import JsonObject
+from ..errors import AsyncTimeoutError
 from .protocol import MCPError, MCPSessionExpired, invalid_response
 
 
 @dataclass
 class _StreamCursor:
-    event_id: Optional[str] = None
+    event_id: str | None = None
     retry_seconds: float = 0.1
 
 
@@ -21,7 +24,7 @@ def _invalid_constant(value: str) -> None:
     raise ValueError("Недопустимая числовая константа JSON.")
 
 
-def _decode(data: Union[str, bytes]) -> JsonObject:
+def _decode(data: str | bytes) -> JsonObject:
     try:
         message = json.loads(data, parse_constant=_invalid_constant)
     except (ValueError, RecursionError):
@@ -43,8 +46,8 @@ class StreamableHTTPTransport:
         http: httpx.AsyncClient,
         endpoint: str,
         *,
-        bearer_token: Optional[str] = None,
-        headers: Optional[Mapping[str, str]] = None,
+        bearer_token: str | None = None,
+        headers: Mapping[str, str] | None = None,
         timeout: float = 20.0,
         max_message_bytes: int = 1024 * 1024,
     ) -> None:
@@ -66,8 +69,8 @@ class StreamableHTTPTransport:
             self._base_headers["Authorization"] = f"Bearer {token}"
         self._timeout = timeout
         self._max_message_bytes = max_message_bytes
-        self._session_id: Optional[str] = None
-        self._version: Optional[str] = None
+        self._session_id: str | None = None
+        self._version: str | None = None
 
     def set_protocol_version(self, version: str) -> None:
         self._version = version
@@ -92,18 +95,18 @@ class StreamableHTTPTransport:
         if not response.is_success:
             raise MCPError("mcp_http_error", f"Сервер MCP вернул HTTP {status}.")
 
-    async def send(self, message: JsonObject) -> Optional[JsonObject]:
+    async def send(self, message: JsonObject) -> JsonObject | None:
         if message.get("method") == "initialize":
             self._session_id = None
             self._version = None
         try:
             return await asyncio.wait_for(self._post(message), self._timeout)
-        except (httpx.TimeoutException, asyncio.TimeoutError):
+        except (httpx.TimeoutException, AsyncTimeoutError):
             raise MCPError("mcp_timeout", "Истёк тайм-аут запроса MCP.") from None
         except httpx.RequestError:
             raise MCPError("mcp_unavailable", "Не удалось связаться с сервером MCP.") from None
 
-    async def _post(self, message: JsonObject) -> Optional[JsonObject]:
+    async def _post(self, message: JsonObject) -> JsonObject | None:
         expects_reply = "method" in message and "id" in message
         cursor = _StreamCursor()
         headers = self._headers("application/json, text/event-stream")
@@ -162,7 +165,7 @@ class StreamableHTTPTransport:
 
     async def _read_stream(
         self, response: httpx.Response, request_id: object, cursor: _StreamCursor,
-    ) -> Optional[JsonObject]:
+    ) -> JsonObject | None:
         response.encoding = "utf-8"
         data: list[str] = []
         size = 0
@@ -237,7 +240,7 @@ class StreamableHTTPTransport:
                 )
                 if response.status_code not in (404, 405):
                     self._check_status(response, replay_safe=False)
-        except (httpx.TimeoutException, asyncio.TimeoutError):
+        except (httpx.TimeoutException, AsyncTimeoutError):
             raise MCPError("mcp_timeout", "Истёк тайм-аут закрытия сессии MCP.") from None
         except httpx.RequestError:
             raise MCPError("mcp_unavailable", "Не удалось закрыть сессию MCP.") from None

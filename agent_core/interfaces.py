@@ -1,7 +1,10 @@
 """Интерфейсы, через которые ядро подключает смежные компоненты."""
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Optional, Protocol, Sequence
+from typing import Protocol
 
 from .contracts import ExecutionContext, JsonObject, Message, ToolDefinition
 
@@ -17,15 +20,15 @@ class TokenUsage:
 class Completion:
     message: Message
     model: str
-    usage: Optional[TokenUsage] = None
-    finish_reason: Optional[str] = None
+    usage: TokenUsage | None = None
+    finish_reason: str | None = None
 
 
 @dataclass(frozen=True)
 class EmbeddingResult:
     vectors: tuple[tuple[float, ...], ...]
     model: str
-    usage: Optional[TokenUsage] = None
+    usage: TokenUsage | None = None
 
 
 class LLMClient(Protocol):
@@ -38,7 +41,7 @@ class LLMClient(Protocol):
         messages: Sequence[Message],
         *,
         tools: Sequence[ToolDefinition] = (),
-        traceparent: Optional[str] = None,
+        traceparent: str | None = None,
     ) -> Completion:
         """Передать сообщения, имена инструментов, описания и схемы параметров."""
         ...
@@ -47,7 +50,7 @@ class LLMClient(Protocol):
         self,
         inputs: Sequence[str],
         *,
-        traceparent: Optional[str] = None,
+        traceparent: str | None = None,
     ) -> EmbeddingResult:
         """Вернуть векторы в порядке входных текстов."""
         ...
