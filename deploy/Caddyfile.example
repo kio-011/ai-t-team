@@ -1,0 +1,19 @@
+# Пример reverse proxy для Бурмалды.
+# Замените домен и порт backend участника 4.
+
+nemo.example.com {
+    encode gzip
+
+    # Backend API + веб-интерфейс участника 4.
+    reverse_proxy 127.0.0.1:8000 {
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+}
