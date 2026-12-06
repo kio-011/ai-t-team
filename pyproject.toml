@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nemo-interface"
+version = "0.1.0"
+description = "Participant 4: Nemo API, web interface and CLI"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115,<1", "uvicorn>=0.34,<1", "httpx>=0.28,<1",
+  "sqlalchemy>=2.0,<3", "psycopg[binary]>=3.2,<4",
+  "python-multipart>=0.0.20,<1", "cryptography>=44,<47",
+  "alembic>=1.14,<2", "icalendar>=6,<8",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[project.scripts]
+nemo = "interfaces.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["api*", "interfaces*", "integrations*"]
+
+[tool.setuptools.package-data]
+api = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

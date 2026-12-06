@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark"><meta name="description" content="nemo — ваш персональный AI-ассистент">
+  <title>Nemo</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" sizes="any">
+  <link rel="stylesheet" href="/assets/style.css"><script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <section id="auth" class="auth-shell">
+    <div class="auth-intro"><a class="brand" href="/" aria-label="nemo — главная"><img src="/assets/icon.svg" alt="">nemo<span class="brand-dot">.</span></a>
+      <p class="eyebrow">МЕНЬШЕ РУТИНЫ. БОЛЬШЕ ВОЗМОЖНОСТЕЙ.</p><h1>Место, где мысли<br>становятся делами.</h1>
+      <p class="intro-copy">Чаты, файлы и планы — в одном пространстве.<br>Начните на сайте. Продолжите в терминале.</p>
+      <div class="orbit" aria-hidden="true"><div class="orbit-center">n</div><span class="orbit-label label-files">Ваши файлы</span><span class="orbit-label label-plans">Ваши планы</span><span class="orbit-label label-ideas">Ваши идеи</span></div>
+      <span class="intro-footer">Ваш персональный AI-ассистент</span>
+    </div>
+    <div class="auth-panel"><form id="auth-form"><span class="eyebrow">ВАШЕ РАБОЧЕЕ ПРОСТРАНСТВО</span><h2 id="auth-title">С возвращением</h2><p id="auth-caption" class="muted">Войдите, чтобы продолжить свои чаты.</p>
+      <label for="username">Имя пользователя</label><input id="username" name="username" autocomplete="username" pattern="[a-zA-Z0-9_.\-]+" minlength="3" maxlength="80" placeholder="Например, alex" required>
+      <label for="password">Пароль</label><input id="password" name="password" type="password" autocomplete="current-password" minlength="10" maxlength="128" placeholder="Не менее 10 символов" required>
+      <p id="auth-error" class="error" role="alert"></p><button id="auth-submit" class="primary wide" type="submit">Войти</button>
+      <button id="auth-toggle" type="button" class="text-button wide">Нет аккаунта? Зарегистрироваться</button>
+    </form></div>
+  </section>
+  <div id="workspace" class="workspace" hidden>
+    <button id="sidebar-backdrop" class="sidebar-backdrop" aria-label="Закрыть меню" hidden></button>
+    <aside class="sidebar" id="sidebar" aria-label="Боковое меню"><div class="sidebar-heading"><a class="brand" href="/" aria-label="Nemo — главная">Nemo</a><div class="sidebar-tools"><button id="chat-search" class="icon-button" aria-label="Поиск чатов" title="Поиск чатов"><svg class="icon"><use href="/assets/icons.svg#search"/></svg></button><button id="sidebar-toggle" class="icon-button" aria-label="Свернуть меню" aria-expanded="true" aria-controls="sidebar"><svg class="icon"><use href="/assets/icons.svg#panel"/></svg></button></div></div>
+      <button id="new-chat" class="new-chat" title="Новый чат"><svg class="icon"><use href="/assets/icons.svg#compose"/></svg><span>Новый чат</span></button>
+      <nav class="navigation" aria-label="Разделы">
+        <button data-view="files" class="nav-item" title="Файлы"><svg class="icon"><use href="/assets/icons.svg#files"/></svg><span>Файлы</span></button>
+        <button data-view="reminders" class="nav-item" title="Напоминания"><svg class="icon"><use href="/assets/icons.svg#clock"/></svg><span>Напоминания</span></button>
+        <button data-view="settings" class="nav-item" title="Настройки"><svg class="icon"><use href="/assets/icons.svg#settings"/></svg><span>Настройки</span></button>
+      </nav>
+      <div id="conversations" class="conversation-list" aria-label="Список чатов"></div>
+      <div class="sidebar-bottom"><span id="avatar" class="avatar">N</span><div class="account-copy"><strong id="account-name"></strong><span class="muted account-detail">Личное пространство</span></div><button id="logout" class="icon-button" aria-label="Выйти из аккаунта" title="Выйти"><svg class="icon"><use href="/assets/icons.svg#logout"/></svg></button></div>
+    </aside>
+    <main class="main"><header class="topbar"><div class="topbar-heading"><button id="mobile-menu" class="icon-button mobile-menu" aria-label="Открыть меню" aria-expanded="false" aria-controls="sidebar"><svg class="icon"><use href="/assets/icons.svg#panel"/></svg></button><strong id="page-title">Новый чат</strong></div></header>
+      <div id="dev-banner" class="notice" hidden>Локальный режим · Сервис агента ещё не подключён. Можно проверить чаты, файлы и напоминания. Запросы к агенту останутся в ожидании.</div>
+      <section id="view-chat" class="view chat-view chat-empty">
+        <div id="messages" class="messages" aria-live="polite"><div id="welcome" class="welcome"><h1 class="welcome-caption">С чего начнём сегодня?</h1></div></div>
+        <div id="task-status" class="task-status" role="status" hidden></div>
+        <div class="composer-area"><form id="message-form" class="composer"><button id="chat-upload" class="icon-button" type="button" title="Прикрепить файл" aria-label="Прикрепить файл"><svg class="icon"><use href="/assets/icons.svg#attach"/></svg></button><label for="message" class="sr-only">Сообщение для nemo</label><textarea id="message" rows="1" maxlength="32000" placeholder="Спросите nemo…" required></textarea><button id="send" class="send-button" type="submit" aria-label="Отправить сообщение" title="Отправить" disabled><svg class="icon"><use href="/assets/icons.svg#send"/></svg></button></form><p class="composer-note">nemo может ошибаться. Проверяйте важную информацию.<span>Shift + Enter — новая строка</span></p></div>
+      </section>
+      <section id="view-files" class="view content-view" hidden><span class="eyebrow">ВАШИ МАТЕРИАЛЫ</span><h1>Файлы под рукой</h1><p class="muted">Документы и инструкции доступны в вашем серверном пространстве.</p><button id="upload" class="upload-box"><span class="upload-symbol">＋</span><strong>Выберите файл для загрузки</strong><span>AGENTS.md, SKILL.md и другие документы · до 10 МБ</span></button><div id="file-list" class="record-list"></div></section>
+      <section id="view-reminders" class="view content-view" hidden><span class="eyebrow">ОСВОБОДИТЕ ГОЛОВУ</span><h1>Всё в своё время</h1><p class="muted">Напоминания сохраняются, даже когда сайт закрыт. Уведомления появятся здесь.</p><form id="reminder-form" class="panel form-grid"><div class="full"><label for="reminder-text">О чём напомнить</label><input id="reminder-text" maxlength="2000" placeholder="Например, подготовиться к встрече" required></div><div><label for="reminder-date">Дата и время</label><input id="reminder-date" type="datetime-local" required></div><div><label for="recurrence">Повторение</label><select id="recurrence"><option value="none">Без повторения</option><option value="daily">Каждый день</option><option value="weekly">Каждую неделю</option></select></div><p id="reminder-tz" class="muted full"></p><button class="primary" type="submit">Создать напоминание</button></form><h2>Запланировано</h2><div id="reminder-list" class="record-list"></div><h2>Уведомления</h2><div id="notification-list" class="record-list"></div></section>
+      <section id="view-settings" class="view content-view" hidden><span class="eyebrow">ПОДСТРОЙТЕ ПОД СЕБЯ</span><h1>Ваше пространство</h1><div class="panel"><h2>Часовой пояс</h2><p class="muted">Для отображения времени и повторяющихся напоминаний.</p><form id="timezone-form" class="inline-form"><label for="timezone" class="sr-only">Часовой пояс IANA</label><input id="timezone" placeholder="Europe/Moscow" required><button class="primary" type="submit">Сохранить</button></form></div>
+        <div class="panel"><h2>Продолжайте в терминале</h2><p class="muted">Создайте одноразовый код и введите его в CLI: <code>nemo login</code>. Код действует 5 минут.</p><button id="pair" class="secondary">Получить код для CLI</button><output id="pair-output" class="code-output" hidden></output><button id="revoke-cli" class="text-button danger">Отключить все CLI-сессии</button></div>
+        <div class="panel"><h2>Google Calendar</h2><p class="muted">Подключение разрешает читать и изменять события. Доступ подтверждается на странице Google.</p><p id="google-status"></p><button id="google-connect" class="secondary">Подключить календарь</button><button id="google-disconnect" class="text-button danger" hidden>Отключить календарь</button></div>
+        <div class="panel"><h2>Внешнее расписание</h2><p class="muted">Календарь команды или вуза. Доступ только на чтение.</p><button id="external-load" class="secondary">Посмотреть расписание</button><div id="external-events" class="record-list"></div></div>
+        <button id="settings-logout" class="text-button danger">Выйти из аккаунта</button>
+      </section>
+    </main>
+  </div>
+  <input id="file-input" type="file" hidden>
+  <dialog id="chat-search-dialog" class="chat-search-dialog" aria-labelledby="chat-search-title">
+    <h2 id="chat-search-title" class="sr-only">Поиск чатов</h2>
+    <div class="search-dialog-heading"><form id="chat-search-form" role="search"><label for="conversation-search" class="sr-only">Поиск по названию чата</label><input id="conversation-search" type="search" placeholder="Поиск…" autocomplete="off"><button id="chat-search-clear" class="search-clear" type="button" hidden>Очистить</button></form><button id="chat-search-close" class="icon-button" aria-label="Закрыть поиск"><svg class="icon"><use href="/assets/icons.svg#close"/></svg></button></div>
+    <div id="chat-search-results" class="chat-search-results" aria-live="polite"></div>
+  </dialog>
+  <dialog id="conversation-dialog" class="conversation-dialog" aria-labelledby="conversation-dialog-title" aria-describedby="conversation-dialog-description">
+    <form id="conversation-action-form">
+      <h2 id="conversation-dialog-title">Удалить чат?</h2>
+      <p id="conversation-dialog-description" class="muted"></p>
+      <p id="conversation-action-error" class="error" role="alert"></p>
+      <div class="dialog-actions"><button id="conversation-action-cancel" class="secondary" type="button">Отмена</button><button id="conversation-action-submit" class="primary delete-confirm" type="submit">Удалить</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

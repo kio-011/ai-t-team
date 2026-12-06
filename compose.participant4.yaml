@@ -1,0 +1,17 @@
+# Local standalone UI preview. Participant 3 incorporates this service into the shared Compose.
+services:
+  interface:
+    build:
+      context: .
+      dockerfile: Dockerfile.interface
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file: .env
+    volumes:
+      - interface-data:/app/var
+    init: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+volumes:
+  interface-data:
