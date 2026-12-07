@@ -1,0 +1,24 @@
+# Google Gemini через родной провайдер LiteLLM. Выбор: LITELLM_CONFIG=config/litellm.gemini.yaml
+# Ключ Google AI Studio в CLOUD_LLM_API_KEY, модель в CLOUD_LLM_MODEL (например gemini/gemini-3.5-flash).
+# Зачем отдельный файл: Gemini 3 требует возвращать «подпись размышления» (thought signature) вместе
+# с историей вызовов инструментов. Через OpenAI-совместимый адрес Google клиент ядра её теряет, и
+# второй запрос в задаче получает HTTP 400. Родной провайдер LiteLLM сохраняет подпись в
+# идентификаторе вызова, который ядро и память возвращают как есть.
+model_list:
+  - model_name: cloud
+    litellm_params:
+      model: os.environ/CLOUD_LLM_MODEL
+      api_key: os.environ/CLOUD_LLM_API_KEY
+    model_info:
+      mode: chat
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+
+litellm_settings:
+  drop_params: true
+  set_verbose: false
+
+router_settings:
+  routing_strategy: simple-shuffle

@@ -57,7 +57,9 @@ class MessageRow(Base):
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
     tool_calls: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONType, nullable=True)
-    tool_call_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    # Text без индекса: LiteLLM кладёт подпись размышления Gemini 3 в идентификатор вызова (он длиннее
+    # 128 символов, а B-tree индекс не принимает значения больше ~2,7 КБ); поиска по нему нет.
+    tool_call_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     meta: Mapped[dict[str, Any]] = mapped_column("metadata", JSONType, default=dict)
     token_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
