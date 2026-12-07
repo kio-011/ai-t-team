@@ -372,3 +372,31 @@ async def test_janitor_survives_cleanup_errors_and_is_off_for_web_and_without_do
     assert nodocker.janitor is None
     await nodocker.close()
     nd_engine.dispose()
+
+
+async def test_worker_backfills_memory_vectors_once_at_start_when_embeddings_are_on(tmp_path):
+    calls = []
+    agent, engine = make_gateway(tmp_path, "worker", sandbox=FakeSandbox(tmp_path / "workspaces"))
+
+    async def backfill():
+        calls.append(1)
+        return 3
+
+    agent.memory.long_term.embedder = object()  # эмбеддинги включены
+    agent.memory.long_term.backfill_embeddings = backfill
+    await agent.start()
+    try:
+        deadline = time.monotonic() + 3
+        while not calls and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        assert calls == [1]
+    finally:
+        await agent.close()
+        engine.dispose()
+
+    web, web_engine = make_gateway(tmp_path, "web")
+    web.memory.long_term.embedder = object()
+    await web.start()
+    assert web.backfill is None  # веб-часть векторы не считает
+    await web.close()
+    web_engine.dispose()

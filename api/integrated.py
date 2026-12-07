@@ -87,6 +87,7 @@ class IntegratedGateway:
         self.running = {}
         self.worker = None
         self.janitor = None
+        self.backfill = None
         self.janitor_interval = 300.0
         self.stop = asyncio.Event()
 
@@ -109,7 +110,20 @@ class IntegratedGateway:
         else:
             self.instructions.enabled = False
             log.warning("Песочница недоступна: файловые инструменты и shell отключены")
+        if self.memory.long_term.embedder is not None:
+            self.backfill = asyncio.create_task(self._backfill_embeddings(), name="nemo-embedding-backfill")
         self.worker = asyncio.create_task(self._worker(), name="nemo-worker")
+
+    async def _backfill_embeddings(self):
+        """Один раз при старте: векторы для записей памяти, созданных до включения эмбеддингов."""
+        try:
+            done = await self.memory.long_term.backfill_embeddings()
+            if done:
+                log.info("Векторы посчитаны для записей памяти: %s", done)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("Не удалось досчитать векторы памяти: %s", type(exc).__name__)
 
     async def _janitor(self):
         """Останавливает контейнеры, в которых давно нет работы (иначе они копятся)."""
@@ -132,7 +146,7 @@ class IntegratedGateway:
 
     async def close(self):
         self.stop.set()
-        for background in (self.janitor, self.worker):
+        for background in (self.janitor, self.backfill, self.worker):
             if background:
                 background.cancel()
                 with suppress(asyncio.CancelledError):

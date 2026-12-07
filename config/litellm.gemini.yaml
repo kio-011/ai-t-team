@@ -12,6 +12,15 @@ model_list:
     model_info:
       mode: chat
 
+  # Векторная память: 768 измерений под схему pgvector (у gemini-embedding-001 по умолчанию 3072).
+  - model_name: embedding
+    litellm_params:
+      model: gemini/gemini-embedding-001
+      api_key: os.environ/CLOUD_LLM_API_KEY
+      dimensions: 768
+    model_info:
+      mode: embedding
+
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL

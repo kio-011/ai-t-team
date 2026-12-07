@@ -7,10 +7,11 @@ fallback на SQLite (тесты/локальная разработка без 
 from __future__ import annotations
 
 import math
+import re
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Float, bindparam, select
+from sqlalchemy import Float, bindparam, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from memory.llm import EmbeddingClient
@@ -29,6 +30,33 @@ def _row_to_record(row: MemoryRow) -> MemoryRecord:
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
+
+
+# Слова, по которым искать нет смысла: вопросительные и служебные (русские и английские).
+_STOPWORDS = frozenset(
+    """что кто как какой какая какое какие каков где когда куда почему зачем это эти этот эта
+    есть был была были будет мне меня мой моя моё мои моего тебе тебя ты вы мы они его её ему
+    знаешь знаете помнишь помните скажи скажите расскажи расскажите про обо для или при без над под
+    the and what who how which when where why you your are was were this that with for about tell""".split()
+)
+_WORD = re.compile(r"\w+", re.UNICODE)
+_STEM_LENGTH = 5
+
+
+def _stems(query: str) -> list[str]:
+    """Основы значимых слов запроса: нижний регистр, без стоп-слов, окончания отрезаны.
+
+    Грубое усечение до 5 букв заменяет морфологию: «шахматы», «шахматах» и «шахмат»
+    дают одну основу «шахма».
+    """
+    result: list[str] = []
+    for word in _WORD.findall(query.lower()):
+        if len(word) < 3 or word in _STOPWORDS:
+            continue
+        stem = word[:_STEM_LENGTH]
+        if stem not in result:
+            result.append(stem)
+    return result
 
 
 def _cosine(left: list[float], right: list[float]) -> float:
@@ -113,12 +141,23 @@ class LongTermMemory:
         async with self.session_factory() as session:
             dialect = session.bind.dialect.name if session.bind is not None else ""
             if dialect == "postgresql":
-                return await self._vector_search_pg(
-                    session, user_id, vector, limit, min_score
-                )
-            return await self._vector_search_python(
-                session, user_id, vector, limit, min_score
-            )
+                hits = await self._vector_search_pg(session, user_id, vector, limit, min_score)
+            else:
+                hits = await self._vector_search_python(session, user_id, vector, limit, min_score)
+        return await self._with_keyword_hits(hits, user_id, query, limit)
+
+    async def _with_keyword_hits(
+        self, hits: list[MemoryHit], user_id: str, query: str, limit: int
+    ) -> list[MemoryHit]:
+        """Добавляет совпадения по словам: так находятся записи без вектора (сбой модели эмбеддингов)."""
+        known = {hit.memory.id for hit in hits}
+        extra = [
+            MemoryHit(memory=hit.memory, score=hit.score * 0.5)  # ниже хороших семантических совпадений
+            for hit in await self._keyword_search(user_id, query, limit)
+            if hit.memory.id not in known
+        ]
+        merged = sorted([*hits, *extra], key=lambda hit: hit.score, reverse=True)
+        return merged[:limit]
 
     async def _vector_search_pg(
         self,
@@ -182,18 +221,65 @@ class LongTermMemory:
     async def _keyword_search(
         self, user_id: str, query: str, limit: int
     ) -> list[MemoryHit]:
+        """Поиск без векторов: по основам слов запроса, а не по всему вопросу целиком.
+
+        Запись подходит, если в ней есть хотя бы одна основа; чем больше основ совпало,
+        тем выше оценка. Целая фраза запроса тоже считается совпадением.
+        """
+        stems = _stems(query)
+        conditions = [MemoryRow.content.ilike(f"%{stem}%") for stem in stems]
+        conditions.append(MemoryRow.content.ilike(f"%{query}%"))
         stmt = (
             select(MemoryRow)
-            .where(
-                MemoryRow.user_id == as_uuid(user_id),
-                MemoryRow.content.ilike(f"%{query}%"),
-            )
+            .where(MemoryRow.user_id == as_uuid(user_id), or_(*conditions))
             .order_by(MemoryRow.updated_at.desc())
-            .limit(limit)
+            .limit(500)
         )
         async with self.session_factory() as session:
             rows = (await session.execute(stmt)).scalars().all()
-        return [MemoryHit(memory=_row_to_record(row), score=0.5) for row in rows]
+
+        scored: list[tuple[float, MemoryRow]] = []
+        for row in rows:
+            text = row.content.lower()
+            matched = sum(1 for stem in stems if stem in text)
+            ratio = matched / len(stems) if stems else 0.0
+            if query.lower() in text:
+                ratio = 1.0
+            scored.append((0.3 + 0.6 * ratio, row))
+        scored.sort(key=lambda item: item[0], reverse=True)  # при равенстве остаётся порядок «новые выше»
+        return [MemoryHit(memory=_row_to_record(row), score=score) for score, row in scored[:limit]]
+
+    async def backfill_embeddings(self, *, batch_size: int = 32) -> int:
+        """Считает векторы для записей без них (созданных, пока эмбеддинги были выключены).
+
+        Возвращает число обработанных записей. Без модели эмбеддингов ничего не делает.
+        """
+        if self.embedder is None:
+            return 0
+        done, offset, page = 0, 0, 200
+        while True:
+            async with self.session_factory() as session:
+                rows = (
+                    await session.execute(
+                        select(MemoryRow).order_by(MemoryRow.created_at).offset(offset).limit(page)
+                    )
+                ).scalars().all()
+                if not rows:
+                    return done
+                # Пустое значение проверяем в Python: в SQLite None хранится как JSON null, а не NULL.
+                missing = [row for row in rows if not row.embedding]
+                for start in range(0, len(missing), batch_size):
+                    chunk = missing[start : start + batch_size]
+                    vectors = await self.embedder.embed([row.content for row in chunk], context=None)
+                    if len(vectors) != len(chunk):
+                        return done
+                    for row, vector in zip(chunk, vectors, strict=True):
+                        row.embedding = vector
+                    done += len(chunk)
+                await session.commit()
+            if len(rows) < page:
+                return done
+            offset += page
 
     async def get(self, memory_id: str, *, user_id: str) -> MemoryRecord | None:
         async with self.session_factory() as session:
