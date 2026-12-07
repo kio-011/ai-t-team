@@ -1,4 +1,4 @@
-"""Память, контекст и долговременное хранение Бурмалды (участник 3)."""
+"""Память, контекст и долговременное хранение nemo (участник 3)."""
 
 from memory.config import Settings, get_settings
 from memory.long_term import LongTermMemory

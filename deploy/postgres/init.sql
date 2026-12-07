@@ -1,4 +1,4 @@
--- Инициализация общей PostgreSQL Бурмалды.
+-- Инициализация общей PostgreSQL nemo.
 -- Выполняется один раз при создании тома pgdata.
 
 CREATE EXTENSION IF NOT EXISTS vector;

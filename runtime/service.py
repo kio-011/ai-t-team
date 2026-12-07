@@ -12,6 +12,7 @@ from runtime.leases import LeaseManager
 from runtime.sandbox import DockerSandbox
 from runtime.schemas import (
     ExecResult,
+    OperationCheck,
     ToolResult,
     UserLease,
     WorkspaceFile,
@@ -128,6 +129,8 @@ class RuntimeService:
         tool_name: str,
         arguments: dict[str, Any],
         timeout_seconds: int | None = None,
+        conversation_id: str | None = None,
+        traceparent: str | None = None,
     ) -> ToolResult:
         return await self.sandbox.execute_tool(
             user_id=user_id,
@@ -135,7 +138,29 @@ class RuntimeService:
             tool_name=tool_name,
             arguments=arguments,
             timeout_seconds=timeout_seconds,
+            conversation_id=conversation_id,
+            traceparent=traceparent,
         )
+
+    async def check_operation(
+        self,
+        *,
+        user_id: str,
+        action: str,
+        path: str | None = None,
+        size_bytes: int | None = None,
+    ) -> OperationCheck:
+        return await self.workspace.check_operation(
+            user_id=user_id,
+            action=action,
+            path=path,
+            size_bytes=size_bytes,
+        )
+
+    async def sync_workspace(
+        self, *, user_id: str, paths: list[str] | None = None
+    ) -> WorkspaceInfo:
+        return await self.workspace.sync_workspace(user_id=user_id, paths=paths)
 
     async def run_shell(
         self,
@@ -145,6 +170,8 @@ class RuntimeService:
         command: str,
         cwd: str | None = None,
         timeout_seconds: int | None = None,
+        conversation_id: str | None = None,
+        traceparent: str | None = None,
     ) -> ExecResult:
         return await self.sandbox.run_shell(
             user_id=user_id,
@@ -152,6 +179,8 @@ class RuntimeService:
             command=command,
             cwd=cwd,
             timeout_seconds=timeout_seconds,
+            conversation_id=conversation_id,
+            traceparent=traceparent,
         )
 
     async def cancel(self, user_id: str) -> bool:

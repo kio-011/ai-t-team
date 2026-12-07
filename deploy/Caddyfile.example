@@ -1,4 +1,4 @@
-# Пример reverse proxy для Бурмалды.
+# Пример reverse proxy для nemo.
 # Замените домен и порт backend участника 4.
 
 nemo.example.com {

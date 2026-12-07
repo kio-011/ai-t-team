@@ -150,6 +150,85 @@ async def test_delete_and_cleanup(workspace: WorkspaceManager, ids, tmp_path):
     assert not (workspace.root / user_id).exists()
 
 
+async def test_check_operation_uses_disk_and_limits(workspace: WorkspaceManager, ids):
+    user_id = ids["user_id"]
+    allowed = await workspace.check_operation(
+        user_id=user_id, action="write", path="a.txt", size_bytes=10
+    )
+    assert allowed.allowed is True
+    assert allowed.free_bytes == 100
+
+    invalid = await workspace.check_operation(
+        user_id=user_id, action="write", path="../x", size_bytes=1
+    )
+    assert invalid.allowed is False
+    assert invalid.error_code == "path_outside_workspace"
+
+    too_large = await workspace.check_operation(
+        user_id=user_id, action="write", path="a.txt", size_bytes=65
+    )
+    assert too_large.allowed is False
+    assert too_large.error_code == "file_too_large"
+
+    workspace.max_file_bytes = 128
+    await workspace.write_text(user_id=user_id, path="a.txt", content="x" * 95)
+    quota = await workspace.check_operation(
+        user_id=user_id, action="write", path="b.txt", size_bytes=10
+    )
+    assert quota.allowed is False
+    assert quota.error_code == "quota_exceeded"
+
+
+async def test_sync_workspace_picks_up_external_files(workspace: WorkspaceManager, ids):
+    user_id = ids["user_id"]
+    root = workspace.user_root(user_id, create=True)
+    target = root / "external.txt"
+    target.write_text("hello", encoding="utf-8")
+
+    info = await workspace.sync_workspace(user_id=user_id)
+    assert info.file_count == 1
+    assert info.used_bytes == 5
+
+    saved = await workspace.stat(user_id=user_id, path="external.txt")
+    assert saved is not None
+    assert saved.size_bytes == 5
+    assert saved.sha256 == hashlib.sha256(b"hello").hexdigest()
+
+    target.write_text("hello world", encoding="utf-8")
+    await workspace.sync_workspace(user_id=user_id, paths=["external.txt"])
+    saved = await workspace.stat(user_id=user_id, path="external.txt")
+    assert saved is not None
+    assert saved.size_bytes == 11
+
+    target.unlink()
+    await workspace.sync_workspace(user_id=user_id, paths=["external.txt"])
+    assert await workspace.stat(user_id=user_id, path="external.txt") is None
+
+
+async def test_sync_rejects_external_quota_and_file_size(workspace: WorkspaceManager, ids):
+    user_id = ids["user_id"]
+    root = workspace.user_root(user_id, create=True)
+
+    (root / "big.bin").write_bytes(b"x" * 65)
+    with pytest.raises(FileTooLarge):
+        await workspace.sync_workspace(user_id=user_id)
+
+    (root / "big.bin").unlink()
+    (root / "a.bin").write_bytes(b"x" * 60)
+    (root / "b.bin").write_bytes(b"x" * 60)
+    with pytest.raises(QuotaExceeded):
+        await workspace.sync_workspace(user_id=user_id)
+
+
+async def test_check_quota_sees_external_file(workspace: WorkspaceManager, ids):
+    user_id = ids["user_id"]
+    root = workspace.user_root(user_id, create=True)
+    (root / "external.bin").write_bytes(b"x" * 95)
+
+    with pytest.raises(QuotaExceeded):
+        await workspace.write_text(user_id=user_id, path="new.txt", content="x" * 10)
+
+
 def test_workspace_files_table_has_no_content_column():
     assert "content" not in WorkspaceFileRow.__table__.columns
     assert "data" not in WorkspaceFileRow.__table__.columns

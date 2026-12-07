@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Резервная копия общей PostgreSQL Бурмалды.
+# Резервная копия общей PostgreSQL nemo.
 # Запуск из корня репозитория: bash scripts/backup.sh
 set -euo pipefail
 

@@ -9,7 +9,7 @@
 |---|---|---|
 | Embedding-модель и размерность | `nomic-embed-text`, 768; смена только через миграцию pgvector | П1 |
 | Alembic head | П4 - владелец общей истории; П3 даёт ревизию, П4 ставит `down_revision` | П4 |
-| Tool-runner П2 | JSON-протокол из `docs/tool-runner.md`; reference harness - `runtime/tool_runner.py` | П2 |
+| Tool-runner П2 | JSON-протокол из `docs/tool-runner.md`; P2 добавляет `metadata.changed_paths`, P3 уже делает `sync_workspace` | П2 |
 | Образ `nemo-sandbox` | П2 даёт `Dockerfile.sandbox` и код инструментов; П3 собирает и запускает | П2, П3 |
 | Загрузка файлов | П4 принимает файл и передаёт в `RuntimeService.upload_file`; П3 хранит на диске | П4, П3 |
 | Очередь и lease | Глобальная очередь - П4; П3 выдаёт per-user lease, второй очереди нет | П4 |
@@ -29,6 +29,7 @@
 | Статусы задач | П4 пишет `tasks`; П3 логирует и связывает по `trace_id` | П4 |
 | Предпочтения пользователя | `users.timezone` - П4; остальные предпочтения - `memories` П3 (`kind='preference'`) | П4 |
 | P3: библиотека или HTTP-сервис | Для MVP - Python-пакет; HTTP-адаптер только при разнесении сервисов | команда |
+| Docker-доступ | Сокет только у P3 runtime; P1/P2/P4 и sandbox без сокета | П3, П4 |
 | Формат Message API | Python-методы `MemoryService` / `ShortTermMemory` | П4 |
 | Graceful shutdown worker | SIGTERM → worker завершает текущую задачу → `flush()` П3 → выход | П4, П3 |
 
@@ -36,7 +37,9 @@
 
 | Вопрос | Предложение П3 | Кто подтверждает |
 |---|---|---|
-| Квоты | Файл 10 МБ, workspace 100 МБ, idle TTL 15 минут | команда |
+| Квоты | Жёсткая квота 100 МБ через XFS/ext4 project quota на Linux; на dev только polling без гарантии | команда |
+| `sandbox_user` | uid:gid владельца workspace на Linux; пусто на Windows | П3, П2 |
+| Том workspace | Named volume `workspaces` / одинаковый host path для runtime и Docker | П3, П4 |
 | Очистка workspace | П3 по TTL; П4 может запросить очистку через `RuntimeService` | П4 |
 | Lease: таблица или advisory lock | Таблица `user_leases` в PostgreSQL | П3 |
 | Пул соединений | Каждый сервис - свой пул; общий лимит PostgreSQL согласовать | П3, П4 |

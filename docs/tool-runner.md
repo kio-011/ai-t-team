@@ -4,7 +4,6 @@
 Чтобы не связывать П3 с конкретными функциями, используется один JSON-протокол.
 
 ## 1. Как П3 вызывает инструмент
-
 `DockerSandbox.execute_tool()` выполняет команду из настройки
 `NEMO_SANDBOX_RUNNER_COMMAND` (по умолчанию
 `python -m nemo_tools.runner`) и передаёт запрос через переменную окружения:
@@ -21,8 +20,18 @@ JSON-запрос:
   "arguments": {"path": "notes/profile.md"},
   "workdir": "/workspace",
   "user_id": "11111111-1111-1111-1111-111111111111",
-  "task_id": "33333333-3333-3333-3333-333333333333"
+  "task_id": "33333333-3333-3333-3333-333333333333",
+  "conversation_id": "22222222-2222-2222-2222-222222222222",
+  "traceparent": "00-...-...-01"
 }
+```
+
+Дополнительно P3 передаёт в контейнер лимиты:
+
+```text
+NEMO_WORKSPACE_MAX_FILE_BYTES
+NEMO_WORKSPACE_QUOTA_BYTES
+NEMO_WORKSPACE_MAX_READ_BYTES
 ```
 
 Ответ - **одна JSON-строка в stdout**:
@@ -34,9 +43,16 @@ JSON-запрос:
   "error_code": null,
   "truncated": false,
   "extra_instructions": null,
-  "metadata": {}
+  "metadata": {
+    "changed_paths": ["notes/plan.md"]
+  }
 }
 ```
+
+`metadata.changed_paths` - список относительных путей, которые инструмент
+создал, изменил или удалил. P3 использует его только как подсказку: проверяет
+файлы через `stat`/`sync_workspace` и обновляет `workspace_files` по факту.
+Если поле отсутствует, P3 делает полный `sync_workspace`.
 
 При ошибке:
 
@@ -61,6 +77,8 @@ handler'а перехватывается harness'ом и возвращаетс
 
 ```python
 # nemo_tools/runner.py
+import os
+
 from runtime.tool_runner import main
 from runtime.schemas import ToolResult
 
@@ -73,9 +91,14 @@ def read_file(args, ctx):
 
 def write_file(args, ctx):
     path = f"{ctx.workdir}/{args['path']}"
-    with open(path, "w", encoding="utf-8") as file:
+    temp = f"{path}.tmp"
+    with open(temp, "w", encoding="utf-8") as file:
         file.write(args["content"])
-    return ToolResult.success(f"Записано: {args['path']}")
+    os.replace(temp, path)
+    return ToolResult.success(
+        f"Записано: {args['path']}",
+        metadata={"changed_paths": [args["path"]]},
+    )
 
 
 if __name__ == "__main__":

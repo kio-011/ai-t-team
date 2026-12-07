@@ -38,6 +38,22 @@ class _FakeSandbox(DockerSandbox):
         return self.result
 
 
+class _WritingSandbox(DockerSandbox):
+    async def execute(self, **kwargs) -> ExecResult:  # type: ignore[override]
+        user_id = kwargs["user_id"]
+        root = self.workspace.user_root(user_id, create=True)
+        (root / "a.txt").write_text("hi", encoding="utf-8")
+        return ExecResult(
+            stdout=(
+                '{"ok": true, "content": "written", '
+                '"metadata": {"changed_paths": ["a.txt"]}}'
+            ),
+            stderr="",
+            exit_code=0,
+            duration_ms=1,
+        )
+
+
 async def test_execute_tool_parses_runner_json(tmp_path, session_factory, ids):
     workspace = WorkspaceManager(session_factory, tmp_path / "workspaces")
     sandbox = _FakeSandbox(
@@ -93,3 +109,21 @@ async def test_execute_tool_timeout(tmp_path, session_factory, ids):
     )
     assert result.ok is False
     assert result.error_code == "timeout"
+
+
+async def test_execute_tool_syncs_changed_paths(tmp_path, session_factory, ids):
+    workspace = WorkspaceManager(session_factory, tmp_path / "workspaces")
+    sandbox = _WritingSandbox(workspace, image="unused")
+    result = await sandbox.execute_tool(
+        user_id=ids["user_id"],
+        task_id=ids["task_id"],
+        tool_name="write_file",
+        arguments={"path": "a.txt", "content": "hi"},
+        conversation_id=ids["conversation_id"],
+        traceparent="00-" + "a" * 32 + "-" + "b" * 16 + "-01",
+    )
+    assert result.ok is True
+    saved = await workspace.stat(user_id=ids["user_id"], path="a.txt")
+    assert saved is not None
+    assert saved.size_bytes == 2
+    assert result.metadata["workspace"]["used_bytes"] == 2

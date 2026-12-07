@@ -2,6 +2,7 @@
 
 from runtime.schemas import (
     ExecResult,
+    OperationCheck,
     ToolResult,
     ToolSpec,
     UserLease,
@@ -11,6 +12,7 @@ from runtime.schemas import (
 
 __all__ = [
     "ExecResult",
+    "OperationCheck",
     "ToolResult",
     "ToolSpec",
     "UserLease",
