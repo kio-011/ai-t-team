@@ -74,7 +74,8 @@ services:
         required: false
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-nemo-dev}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-nemo}:${POSTGRES_PASSWORD:-nemo}@postgres:5432/${POSTGRES_DB:-nemo}
+      # Своя база LiteLLM (создаётся deploy/postgres/init.sql), не база приложения.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-nemo}:${POSTGRES_PASSWORD:-nemo}@postgres:5432/litellm
       OLLAMA_HOST: ${OLLAMA_HOST:-http://ollama:11434}
     volumes:
       - ./${LITELLM_CONFIG:-config/litellm.yaml}:/app/config.yaml:ro

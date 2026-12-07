@@ -29,6 +29,7 @@
 | `Dockerfile.interface` | участник 4 | `COPY nemo_tools` | Каталог описаний подключается на стороне приложения | `14f0f30` |
 | `README.md` | участник 4 | Команды `web worker` вместо `app` | Соответствие Compose | `897d5aa` |
 | `docker-compose.yml` | участники 3 и 4 | Общий блок `x-nemo-app`; сервисы `web` и `worker` вместо `app`; сокет только у `worker`; bind mount рабочих папок с одинаковым путём; сервис `sandbox-image` (профиль `build`); именованный том `workspaces` убран | Решение A | `897d5aa`, `6b4f3c6` |
+| `deploy/postgres/init.sql`, `docker-compose.yml` (сервис `litellm`) | участник 3 | LiteLLM получает **свою базу `litellm`** (создаётся в `init.sql`) вместо базы приложения | В общей базе LiteLLM отказывается стартовать: «cannot automatically baseline this database» (его миграции Prisma не принимают базу с чужими таблицами). Найдено при первом `docker compose up` | этот коммит |
 | `pyproject.toml` | общий | Пакет `nemo_tools*`; `pyyaml` в `dev` (для тестов Compose) | Сборка и тесты | `74db8d3`, `897d5aa` |
 | `.github/workflows/ci.yml` | участник 2 по задаче | Job `sandbox`: сборка образа, проверка runner, тесты с Docker | Образ и CI | `e25efda` |
 | `docs/to-agree.md` | участник 3 | Строки с решениями П2 и новый раздел «Шаг П2» | Согласование | этот коммит |
@@ -56,7 +57,7 @@
 |---|---|
 | Жёсткая квота файловой системы (XFS, ext4) | Linux-сервер |
 | Права на папки: uid из `NEMO_SANDBOX_USER` равен владельцу | Linux-сервер |
-| `docker compose up` с образами приложения | любая машина с Docker |
+| ~~`docker compose up` с образами приложения~~ | Выполнено 2026-12-07 на Colima: все 8 сервисов поднялись, worker внутри Compose создаёт песочницы и пишет в папку хоста; не проверено только с настоящей моделью (нужен ключ) |
 | Настоящая модель вместо сценарной | после поднятия LiteLLM или Ollama |
 | Несколько пользователей одновременно, перезапуск worker посреди задачи | нагрузочная проверка |
 | PowerShell 7 и образ под macOS | ждёт ответа преподавателя |
