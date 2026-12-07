@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Проверка здоровья всех общих сервисов Бурмалды.
+# Проверка здоровья всех общих сервисов nemo.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

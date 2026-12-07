@@ -68,6 +68,15 @@ class WorkspaceInfo:
 
 
 @dataclass(slots=True)
+class OperationCheck:
+    allowed: bool
+    error_code: str | None = None
+    message: str | None = None
+    free_bytes: int = 0
+    used_bytes: int = 0
+
+
+@dataclass(slots=True)
 class UserLease:
     user_id: str
     task_id: str

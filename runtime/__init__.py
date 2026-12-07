@@ -17,6 +17,7 @@ from runtime.leases import LeaseManager
 from runtime.sandbox import DockerSandbox
 from runtime.schemas import (
     ExecResult,
+    OperationCheck,
     ToolResult,
     ToolSpec,
     UserLease,
@@ -34,6 +35,7 @@ __all__ = [
     "InvalidUserId",
     "LeaseBusy",
     "LeaseManager",
+    "OperationCheck",
     "PathOutsideWorkspace",
     "QuotaExceeded",
     "RuntimeFailure",

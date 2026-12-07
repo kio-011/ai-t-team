@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from runtime.errors import (
@@ -25,7 +26,7 @@ from runtime.errors import (
     RuntimeFailure,
     WorkspaceNotFound,
 )
-from runtime.schemas import WorkspaceFile, WorkspaceInfo
+from runtime.schemas import OperationCheck, WorkspaceFile, WorkspaceInfo
 from storage.models import WorkspaceFileRow
 
 
@@ -126,6 +127,252 @@ class WorkspaceManager:
     async def ensure_workspace(self, user_id: str) -> WorkspaceInfo:
         await asyncio.to_thread(self.user_root, user_id, create=True)
         return await self.info(user_id)
+
+    # --------------------------------------------------------------- operation
+
+    async def check_operation(
+        self,
+        *,
+        user_id: str,
+        action: str,
+        path: str | None = None,
+        size_bytes: int | None = None,
+    ) -> OperationCheck:
+        used = await self.disk_usage(user_id)
+        free = max(0, self.quota_bytes - used)
+        if action not in {"write", "edit", "delete", "read", "shell"}:
+            return OperationCheck(
+                allowed=False,
+                error_code="invalid_request",
+                message=f"Неизвестное действие: {action}",
+                free_bytes=free,
+                used_bytes=used,
+            )
+
+        target: Path | None = None
+        if action != "shell":
+            if not isinstance(path, str):
+                return OperationCheck(
+                    allowed=False,
+                    error_code="invalid_path",
+                    message="Путь не задан",
+                    free_bytes=free,
+                    used_bytes=used,
+                )
+            try:
+                target, _ = self.resolve(user_id, path)
+            except RuntimeFailure as exc:
+                return OperationCheck(
+                    allowed=False,
+                    error_code=exc.code,
+                    message=str(exc),
+                    free_bytes=free,
+                    used_bytes=used,
+                )
+
+        if action == "read":
+            if target is None or not await asyncio.to_thread(target.is_file):
+                return OperationCheck(
+                    allowed=False,
+                    error_code="not_found",
+                    message=f"Файл не найден: {path}",
+                    free_bytes=free,
+                    used_bytes=used,
+                )
+
+        if action in {"write", "edit"}:
+            old_size = 0
+            if target is not None and await asyncio.to_thread(target.is_file):
+                old_size = await asyncio.to_thread(lambda: target.stat().st_size)
+
+            if size_bytes is not None:
+                if size_bytes < 0:
+                    return OperationCheck(
+                        allowed=False,
+                        error_code="invalid_request",
+                        message="Размер файла не может быть отрицательным",
+                        free_bytes=free,
+                        used_bytes=used,
+                    )
+                if size_bytes > self.max_file_bytes:
+                    return OperationCheck(
+                        allowed=False,
+                        error_code="file_too_large",
+                        message=(
+                            f"Файл больше лимита {self.max_file_bytes} байт"
+                        ),
+                        free_bytes=free,
+                        used_bytes=used,
+                    )
+                projected = used - old_size + size_bytes
+                if projected > self.quota_bytes:
+                    return OperationCheck(
+                        allowed=False,
+                        error_code="quota_exceeded",
+                        message=(
+                            f"Квота workspace превышена: {projected} > "
+                            f"{self.quota_bytes} байт"
+                        ),
+                        free_bytes=free,
+                        used_bytes=used,
+                    )
+            elif used >= self.quota_bytes:
+                return OperationCheck(
+                    allowed=False,
+                    error_code="quota_exceeded",
+                    message="Квота workspace уже заполнена",
+                    free_bytes=free,
+                    used_bytes=used,
+                )
+
+        if action == "shell" and used >= self.quota_bytes:
+            return OperationCheck(
+                allowed=False,
+                error_code="quota_exceeded",
+                message="Квота workspace уже заполнена",
+                free_bytes=free,
+                used_bytes=used,
+            )
+
+        return OperationCheck(
+            allowed=True,
+            free_bytes=free,
+            used_bytes=used,
+        )
+
+    async def disk_usage(self, user_id: str) -> int:
+        root = self.user_root(user_id)
+        files = await asyncio.to_thread(self._scan_workspace, root)
+        return sum(stat.st_size for stat in files.values())
+
+    async def sync_workspace(
+        self,
+        *,
+        user_id: str,
+        paths: list[str] | None = None,
+    ) -> WorkspaceInfo:
+        root = self.user_root(user_id)
+        disk = await asyncio.to_thread(self._scan_workspace, root)
+        uid = _as_uuid(user_id)
+
+        if paths is None:
+            target_files = disk
+            requested: set[str] | None = None
+        else:
+            target_files: dict[str, os.stat_result] = {}
+            requested = set()
+            for path in paths:
+                if not isinstance(path, str):
+                    raise InvalidPath("Путь изменённого файла должен быть строкой")
+                _, relative = self.resolve(user_id, path)
+                requested.add(relative)
+                if relative in disk:
+                    target_files[relative] = disk[relative]
+
+        now = datetime.now(UTC)
+        async with self.session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(WorkspaceFileRow).where(WorkspaceFileRow.user_id == uid)
+                )
+            ).scalars().all()
+            by_path = {row.path: row for row in rows}
+
+            for relative, stat in target_files.items():
+                row = by_path.pop(relative, None)
+                try:
+                    digest = await asyncio.to_thread(
+                        self._sha256_file,
+                        root / Path(*relative.split("/")),
+                    )
+                except OSError:
+                    continue
+                if row is None:
+                    row = WorkspaceFileRow(
+                        id=uuid.uuid4(),
+                        user_id=uid,
+                        path=relative,
+                        size_bytes=stat.st_size,
+                        sha256=digest,
+                        content_type=None,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                    session.add(row)
+                else:
+                    row.size_bytes = stat.st_size
+                    row.sha256 = digest
+                    row.updated_at = now
+
+            if requested is None:
+                for row in by_path.values():
+                    await session.delete(row)
+            else:
+                for relative, row in by_path.items():
+                    if relative in requested:
+                        await session.delete(row)
+
+            await session.commit()
+
+        info = self._info_from_disk(user_id, disk)
+        oversized = [
+            relative
+            for relative, stat in target_files.items()
+            if stat.st_size > self.max_file_bytes
+        ]
+        if oversized:
+            raise FileTooLarge(
+                "Файлы больше лимита: " + ", ".join(sorted(oversized))
+            )
+        if info.used_bytes > self.quota_bytes:
+            raise QuotaExceeded(
+                f"Квота workspace превышена: {info.used_bytes} > "
+                f"{self.quota_bytes} байт"
+            )
+        return info
+
+    @staticmethod
+    def _scan_workspace(root: Path) -> dict[str, os.stat_result]:
+        result: dict[str, os.stat_result] = {}
+        if not root.exists():
+            return result
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [
+                name
+                for name in dirnames
+                if not (Path(dirpath) / name).is_symlink()
+            ]
+            for name in filenames:
+                full = Path(dirpath) / name
+                try:
+                    if full.is_symlink() or not full.is_file():
+                        continue
+                    relative = full.relative_to(root).as_posix()
+                    result[relative] = full.stat()
+                except OSError:
+                    continue
+        return result
+
+    @staticmethod
+    def _sha256_file(path: Path) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as file:
+            for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def _info_from_disk(
+        self, user_id: str, files: dict[str, os.stat_result]
+    ) -> WorkspaceInfo:
+        root = self.user_root(user_id)
+        return WorkspaceInfo(
+            user_id=str(_as_uuid(user_id)),
+            host_path=str(root),
+            container_path=self.container_path,
+            used_bytes=sum(stat.st_size for stat in files.values()),
+            quota_bytes=self.quota_bytes,
+            file_count=len(files),
+        )
 
     # ------------------------------------------------------------------ write
 
@@ -266,37 +513,12 @@ class WorkspaceManager:
         return [_row_to_file(row) for row in rows]
 
     async def usage_bytes(self, user_id: str) -> int:
-        uid = _as_uuid(user_id)
-        async with self.session_factory() as session:
-            total = (
-                await session.execute(
-                    select(func.coalesce(func.sum(WorkspaceFileRow.size_bytes), 0)).where(
-                        WorkspaceFileRow.user_id == uid
-                    )
-                )
-            ).scalar_one()
-        return int(total or 0)
+        return await self.disk_usage(user_id)
 
     async def info(self, user_id: str) -> WorkspaceInfo:
-        uid = _as_uuid(user_id)
-        async with self.session_factory() as session:
-            used, count = (
-                await session.execute(
-                    select(
-                        func.coalesce(func.sum(WorkspaceFileRow.size_bytes), 0),
-                        func.count(WorkspaceFileRow.id),
-                    ).where(WorkspaceFileRow.user_id == uid)
-                )
-            ).one()
         root = self.user_root(user_id)
-        return WorkspaceInfo(
-            user_id=str(uid),
-            host_path=str(root),
-            container_path=self.container_path,
-            used_bytes=int(used or 0),
-            quota_bytes=self.quota_bytes,
-            file_count=int(count or 0),
-        )
+        files = await asyncio.to_thread(self._scan_workspace, root)
+        return self._info_from_disk(user_id, files)
 
     # ----------------------------------------------------------------- delete
 
@@ -340,24 +562,12 @@ class WorkspaceManager:
     # ------------------------------------------------------------------ quota
 
     async def _check_quota(self, user_id: str, relative: str, incoming: int) -> None:
-        uid = _as_uuid(user_id)
-        async with self.session_factory() as session:
-            current = (
-                await session.execute(
-                    select(func.coalesce(func.sum(WorkspaceFileRow.size_bytes), 0)).where(
-                        WorkspaceFileRow.user_id == uid
-                    )
-                )
-            ).scalar_one()
-            old = (
-                await session.execute(
-                    select(WorkspaceFileRow.size_bytes).where(
-                        WorkspaceFileRow.user_id == uid,
-                        WorkspaceFileRow.path == relative,
-                    )
-                )
-            ).scalar_one_or_none()
-        projected = int(current or 0) - int(old or 0) + incoming
+        current = await self.disk_usage(user_id)
+        target, _ = self.resolve(user_id, relative)
+        old = 0
+        if await asyncio.to_thread(target.is_file):
+            old = await asyncio.to_thread(lambda: target.stat().st_size)
+        projected = current - old + incoming
         if projected > self.quota_bytes:
             raise QuotaExceeded(
                 f"Квота workspace превышена: {projected} > {self.quota_bytes} байт"

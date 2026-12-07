@@ -51,6 +51,9 @@ async def test_docker_sandbox_executes_and_persists_workspace(
         )
         assert result.exit_code == 0
         assert await workspace.read_text(user_id=ids["user_id"], path="out.txt") == "persisted"
+        saved = await workspace.stat(user_id=ids["user_id"], path="out.txt")
+        assert saved is not None
+        assert saved.size_bytes == 9
 
         timed = await sandbox.execute(
             user_id=ids["user_id"],

@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set "PYTHONUTF8=1"
 if exist "%~dp0.venv\Scripts\python.exe" (
     set "NEMO_PYTHON=%~dp0.venv\Scripts\python.exe"
     goto run

@@ -15,7 +15,7 @@
 ## Решение для MVP
 
 П3 - **Python-пакет**, а не отдельный HTTP-сервис. П1 и П4 импортируют
-`MemoryService` и `RuntimeService` и используют одну PostgreSQL. 
+`MemoryService` и `RuntimeService` и используют одну PostgreSQL.
 
 ## П4: загрузка файлов
 
@@ -160,4 +160,3 @@ await memory.short_term.add_assistant_message(...)
 - не реализует агентный цикл и MCP (это П1);
 - не пишет код инструментов (это П2);
 - не управляет глобальной очередью `tasks` (это П4).
-
