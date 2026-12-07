@@ -122,6 +122,80 @@ async def test_worker_closes_gateway_when_start_fails():
     assert closed == [True]
 
 
+async def test_github_403_and_session_close_failure_do_not_stop_agent(tmp_path, monkeypatch):
+    from agent_core.mcp import MCPError
+
+    monkeypatch.setenv("GITHUB_MCP_TOKEN", "test-token")
+    closed = []
+
+    class RejectedMCP:
+        async def aclose(self):
+            closed.append(True)
+            raise MCPError("mcp_auth", "Session close denied")
+
+    async def rejected(*args):
+        raise MCPError("mcp_auth", "GitHub denied access (HTTP 403)")
+
+    monkeypatch.setattr("api.integrated.github_mcp_client", lambda _: RejectedMCP())
+    monkeypatch.setattr("api.integrated.register_github_tools", rejected)
+    def model(_):
+        return httpx.Response(200, json={"model": "integration-model", "choices": [
+            {"message": {"role": "assistant", "content": "Still working"}}]})
+    gateway, engine = make_gateway(tmp_path, "all", model,
+        sandbox=FakeSandbox(tmp_path / "workspaces", healthy=False))
+    try:
+        await gateway.start()
+        assert gateway.github is None and gateway.github_error == "mcp_auth"
+        assert gateway.github_retry and not gateway.github_retry.done()
+        _, task = await new_task(gateway)
+        result = await wait_for(gateway, task["task_id"], {"completed", "failed"})
+        assert result["status"] == "completed" and result["result"] == "Still working"
+    finally:
+        await gateway.close()
+        engine.dispose()
+    assert closed and gateway.http.is_closed and gateway.github_retry.done()
+
+
+async def test_github_reconnects_and_closes_http_even_if_session_close_is_denied(tmp_path, monkeypatch):
+    from agent_core.contracts import ToolDefinition, ToolResult
+    from agent_core.mcp import MCPError
+
+    monkeypatch.setenv("GITHUB_MCP_TOKEN", "test-token")
+    attempts = []
+
+    class MCP:
+        async def aclose(self):
+            raise MCPError("mcp_auth", "Session close denied")
+
+    async def tool(arguments, context):
+        return ToolResult(data={})
+
+    async def register(client, registry):
+        attempts.append(True)
+        if len(attempts) == 1:
+            raise MCPError("mcp_timeout", "Temporary failure")
+        registry.register(ToolDefinition("github_test", "Test", {"type": "object"}, tool))
+        return ("github_test",)
+
+    monkeypatch.setattr("api.integrated.github_mcp_client", lambda _: MCP())
+    monkeypatch.setattr("api.integrated.register_github_tools", register)
+    gateway, engine = make_gateway(tmp_path, "worker",
+        sandbox=FakeSandbox(tmp_path / "workspaces", healthy=False))
+    gateway.github_retry_interval = .01
+    try:
+        await gateway.start()
+        deadline = time.monotonic() + 2
+        while gateway.github is None and time.monotonic() < deadline:
+            await asyncio.sleep(.01)
+        assert gateway.github is not None and gateway.github_error is None
+        assert len(attempts) == 2
+        assert "github_test" in {tool.name for tool in gateway.registry.definitions()}
+    finally:
+        await gateway.close()
+        engine.dispose()
+    assert gateway.http.is_closed
+
+
 async def test_worker_uses_signal_fallback_on_windows(monkeypatch):
     calls = []
     loop = asyncio.get_running_loop()

@@ -76,7 +76,14 @@ class LocalGateway:
             if parts == ["conversations"]:
                 if method == "POST":
                     return add("conversation", {"title": payload["title"], "created_at": now(), "pinned": False})
-                return [data(r) for r in rows("conversation") if not json.loads(r.data).get("deleted_at")]
+                activity = {}
+                for message in rows("message"):
+                    timestamp = json.loads(message.data).get("created_at", message.created)
+                    activity[message.parent] = max(activity.get(message.parent, 0), timestamp)
+                chats = [data(r) for r in rows("conversation") if not json.loads(r.data).get("deleted_at")]
+                for chat in chats:
+                    chat["last_message_at"] = max(chat["created_at"], activity.get(chat["id"], 0))
+                return sorted(chats, key=lambda chat: chat["last_message_at"])
             if len(parts) == 2 and parts[0] == "conversations":
                 record = get(parts[1], "conversation")
                 values = json.loads(record.data)
@@ -108,9 +115,13 @@ class LocalGateway:
                 get(parts[1], "conversation")
                 if method == "GET":
                     return [data(r) for r in rows("message", parts[1])]
+                attachments = []
+                for file_id in dict.fromkeys(map(str, payload.get("file_ids", []))):
+                    file = data(get(file_id, "file"))
+                    attachments.append({"id": file["id"], "name": file["name"], "size": file["size"]})
                 task = add("task", {"conversation_id": parts[1], "status": "queued", "result": None,
                     "error": None, "execution_available": False, "source": payload.get("source", "web")})
-                add("message", {"role": "user", "content": payload["message"], "task_id": task["id"],
+                add("message", {"role": "user", "content": payload["message"], "task_id": task["id"], "attachments": attachments,
                     "created_at": now()}, parts[1])
                 return {"task_id": task["id"], "conversation_id": parts[1], "status": "queued", "execution_available": False}
             if parts[0] == "tasks" and len(parts) in (2, 3):

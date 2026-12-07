@@ -200,3 +200,81 @@ def test_queued_inputs_are_serialized_without_entering_previous_context(tmp_path
         assert [m["content"] for m in requests[0]["messages"] if m["role"] == "user"] == ["first"]
         assert [m["role"] for m in requests[1]["messages"]] == ["system", "user", "assistant", "user"]
     engine.dispose()
+
+
+def test_chat_activity_includes_pending_input_and_assistant_reply(tmp_path, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from uuid import UUID
+
+    from api.shared import Conversation, Task
+
+    app, gateway, engine = stack(tmp_path, monkeypatch, lambda request: pytest.fail("No agent in web role"))
+    gateway.settings.role = "web"
+    base = datetime(2026, 12, 7, tzinfo=UTC)
+    with TestClient(app, headers=HEADERS) as client:
+        user = register(client)
+        older = client.post("/api/v1/conversations", json={"title": "Старый"}).json()["id"]
+        newer = client.post("/api/v1/conversations", json={"title": "Новый"}).json()["id"]
+        task = client.post(f"/api/v1/conversations/{older}/messages", json={"message": "Продолжим"}).json()
+
+        async def dates():
+            async with gateway.db.session() as db:
+                (await db.get(Conversation, UUID(older))).created_at = base
+                (await db.get(Conversation, UUID(newer))).created_at = base + timedelta(hours=1)
+                (await db.get(Task, UUID(task["task_id"]))).created_at = base + timedelta(hours=2)
+        client.portal.call(dates)
+        chats = client.get("/api/v1/conversations").json()
+        assert [c["id"] for c in chats] == [newer, older]
+        assert datetime.fromisoformat(chats[-1]["last_message_at"]) == base + timedelta(hours=2)
+        async def reply():
+            await gateway.memory.short_term.add_message(user_id=user["id"],
+                conversation_id=newer, role="assistant", content="Поздний ответ", created_at=base + timedelta(hours=3))
+        client.portal.call(reply)
+        chats = client.get("/api/v1/conversations").json()
+        assert [c["id"] for c in chats] == [older, newer]
+        assert datetime.fromisoformat(chats[-1]["last_message_at"]) == base + timedelta(hours=3)
+    engine.dispose()
+
+
+def test_uploaded_attachments_persist_and_reach_agent_context(tmp_path, monkeypatch):
+    import json
+    requests = []
+
+    def model(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={"model": "integration-model", "choices": [{"message": {
+            "role": "assistant", "content": "Вижу файл"}}]})
+
+    app, _, engine = stack(tmp_path, monkeypatch, model)
+    with TestClient(app, headers=HEADERS) as client:
+        register(client)
+        uploaded = client.post("/api/v1/files", files={"file": ("notes.txt", b"hello")}).json()
+        chat = client.post("/api/v1/conversations", json={}).json()["id"]
+        task = client.post(f"/api/v1/conversations/{chat}/messages", json={"file_ids": [uploaded["id"]]}).json()
+        assert wait_task(client, task["task_id"])["status"] == "completed"
+        messages = client.get(f"/api/v1/conversations/{chat}/messages").json()
+        assert messages[0]["content"] == ""
+        assert messages[0]["attachments"] == [{"id": uploaded["id"], "name": "notes.txt", "size": 5}]
+        assert "notes.txt" in requests[0]["messages"][0]["content"]
+        client.post("/api/v1/auth/logout")
+        register(client, "other-attachments-user")
+        other = client.post("/api/v1/conversations", json={}).json()["id"]
+        denied = client.post(f"/api/v1/conversations/{other}/messages", json={"message": "read", "file_ids": [uploaded["id"]]})
+        assert denied.status_code == 404
+    engine.dispose()
+
+
+def test_dev_database_adds_attachments_to_existing_task_table(tmp_path, monkeypatch):
+    from sqlalchemy import inspect
+
+    from storage.base import Base
+
+    app, gateway, engine = stack(tmp_path, monkeypatch, lambda _: pytest.fail("No model request expected"))
+    gateway.settings.role = "web"
+    Base.metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE tasks DROP COLUMN attachments")
+    assert "attachments" not in {column["name"] for column in inspect(engine).get_columns("tasks")}
+    with TestClient(app, headers=HEADERS):
+        assert "attachments" in {column["name"] for column in inspect(engine).get_columns("tasks")}
+    engine.dispose()

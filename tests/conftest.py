@@ -25,6 +25,13 @@ from storage.base import Base
 _ = storage.models
 
 
+@pytest.fixture(autouse=True)
+def isolate_local_credentials(monkeypatch):
+    # Unit tests must not load a developer's real .env or activate live GitHub MCP.
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    monkeypatch.delenv("GITHUB_MCP_TOKEN", raising=False)
+
+
 @pytest.fixture
 def symlink_support(tmp_path):
     """Only skip link tests when the OS denies creating test symlinks."""

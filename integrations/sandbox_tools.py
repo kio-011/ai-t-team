@@ -231,6 +231,7 @@ def _make_handler(
                     user_id=context.user_id,
                     task_id=context.task_id,
                     command=arguments["command"],
+                    shell=arguments.get("shell", "bash"),
                     cwd=arguments.get("cwd"),
                     timeout_seconds=timeout if isinstance(timeout, int) else None,
                     conversation_id=context.conversation_id,

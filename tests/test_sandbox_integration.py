@@ -71,6 +71,6 @@ async def test_docker_sandbox_executes_and_persists_workspace(
         )
         assert again.stdout.strip() == "again"
     finally:
-        await sandbox.cleanup_all()
+        await sandbox.cancel(ids["user_id"])
         await sandbox.close()
         client.close()

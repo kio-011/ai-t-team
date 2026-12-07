@@ -222,6 +222,13 @@ async def test_run_shell_without_optional_arguments(runtime, sandbox):
     await run_tool(executor, "run_shell", {"command": "ls"})
     call = sandbox.shell_calls[-1]
     assert call["cwd"] is None and call["timeout_seconds"] is None
+    assert call["shell"] == "bash"
+
+
+async def test_run_shell_selects_powershell(runtime, sandbox):
+    executor, _ = make_executor(runtime)
+    await run_tool(executor, "run_shell", {"command": "$PSVersionTable.PSVersion", "shell": "powershell"})
+    assert sandbox.shell_calls[-1]["shell"] == "powershell"
 
 
 async def test_run_shell_reports_failure_and_timeout_flags(runtime, sandbox):

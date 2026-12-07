@@ -1,4 +1,5 @@
 """Adapters for the actual participant 1 and participant 3 protocols."""
+import json
 import time
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
@@ -14,6 +15,7 @@ from observability.usage import LLMUsage, safe_record
 from storage.models import MessageRow
 
 active_context = ContextVar("nemo_active_agent_context", default=None)
+active_input = ContextVar("nemo_active_input", default=None)
 
 
 def core_message(message):
@@ -117,7 +119,8 @@ class AgentMemory:
                 await self.service.short_term.add_message(user_id=context.user_id,
                     conversation_id=context.conversation_id, task_id=context.task_id,
                     role=message.role, content=message.content, tool_calls=calls or None,
-                    tool_call_id=message.tool_call_id, session=session, created_at=created)
+                    tool_call_id=message.tool_call_id, session=session, created_at=created,
+                    metadata=active_input.get() if message.role == "user" else None)
                 previous = created
 
 
@@ -130,6 +133,10 @@ class AgentContext:
         context.check_cancelled()
         instructions = "\n\n".join((self.system_prompt, *request.instructions,
             *("Сведения из долговременной памяти: " + text for text in request.memories)))
+        attached = (active_input.get() or {}).get("attachments", [])
+        if attached:
+            instructions += "\n\nК текущему сообщению прикреплены файлы. Пути в workspace: " + json.dumps(
+                [file["name"] for file in attached], ensure_ascii=False)
         bundle = await self.service.context.build_context(context.conversation_id, system_prompt=instructions)
         if bundle.needs_compaction:
             await self.service.compactor.maybe_compact(context.conversation_id, context=call_context(context))

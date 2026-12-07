@@ -180,16 +180,22 @@ _SPECS: tuple[dict[str, Any], ...] = (
     ),
     _spec(
         SHELL_TOOL,
-        "Выполняет команду bash в изолированной песочнице: рабочая папка пользователя "
+        "Выполняет команду Bash или PowerShell 7 (shell=powershell) в изолированной Linux-песочнице: рабочая папка пользователя "
         "подключена как /workspace, сети нет, права ограничены, у команды есть тайм-аут. "
-        "Подходит для запуска программ, тестов и обработки файлов. Вывод может быть обрезан.",
+        "Подходит для запуска программ, тестов и обработки файлов. Windows-специфичные cmdlets недоступны. Вывод может быть обрезан.",
         _object(
             {
                 "command": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 20000,
-                    "description": "Команда bash.",
+                    "description": "Команда выбранной оболочки. Для PowerShell укажи shell=powershell.",
+                },
+                "shell": {
+                    "type": "string",
+                    "enum": ["bash", "powershell"],
+                    "default": "bash",
+                    "description": "Оболочка: bash (по умолчанию) или PowerShell 7. Обе работают внутри контейнера.",
                 },
                 "cwd": {
                     "type": "string",

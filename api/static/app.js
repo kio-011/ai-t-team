@@ -1,6 +1,12 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const state = { user: null, conversation: null, conversations: [], tasks: [], view: "chat", sidebarSelection: "chat", register: false, polling: false, editReminder: null };
+const attachmentDrafts = new Map();
+function attachmentKey() { return state.conversation || "new"; }
+function draftAttachments(key = attachmentKey()) {
+  if (!attachmentDrafts.has(key)) attachmentDrafts.set(key, []);
+  return attachmentDrafts.get(key);
+}
 const statuses = { queued: "В очереди", running: "Выполняется", completed: "Готово", failed: "Ошибка", cancelled: "Отменено" };
 let toastTimer;
 function toast(message) { $("toast").textContent = message; $("toast").hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").hidden = true, 6000); }
@@ -49,7 +55,7 @@ async function api(path, { method = "GET", body } = {}) {
   return data;
 }
 function handle(fn) { return async event => { event?.preventDefault(); const button = event?.submitter || (event?.currentTarget?.tagName === "BUTTON" ? event.currentTarget : null); if (button) button.disabled = true; try { await fn(event); } catch (error) { toast(error.message); } finally { if (button) button.disabled = false; } }; }
-function showAuth() { state.user = null; state.conversation = null; state.tasks = []; $("workspace").hidden = true; $("auth").hidden = false; $("password").value = ""; }
+function showAuth() { state.user = null; state.conversation = null; state.tasks = []; attachmentDrafts.clear(); $("composer-attachments").replaceChildren(); $("composer-attachments").hidden = true; $("workspace").hidden = true; $("auth").hidden = false; $("password").value = ""; }
 async function start(user) {
   state.user = user; $("auth").hidden = true; $("workspace").hidden = false;
   $("account-name").textContent = user.username; $("avatar").textContent = user.username[0].toUpperCase();
@@ -64,7 +70,7 @@ async function start(user) {
 $("auth-toggle").onclick = () => {
   state.register = !state.register;
   $("auth-title").textContent = state.register ? "Начнём знакомство" : "С возвращением";
-  $("auth-caption").textContent = state.register ? "Создайте аккаунт в nemo." : "Войдите, чтобы продолжить свои чаты.";
+  $("auth-caption").textContent = state.register ? "Создайте аккаунт в Nemo." : "Войдите, чтобы продолжить свои чаты.";
   $("auth-submit").textContent = state.register ? "Создать аккаунт" : "Войти";
   $("auth-toggle").textContent = state.register ? "Уже есть аккаунт? Войти" : "Нет аккаунта? Зарегистрироваться";
   $("password").autocomplete = state.register ? "new-password" : "current-password"; $("auth-error").textContent = "";
@@ -95,9 +101,20 @@ function syncNavigationSelection() {
     row.querySelector(".conversation-open")?.setAttribute("aria-current", active ? "page" : "false");
   });
 }
+function activityTime(value) {
+  if (typeof value === "number") return value < 1e12 ? value * 1000 : value;
+  return Date.parse(value) || 0;
+}
 function orderedConversations() {
   return [...state.conversations].reverse().sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
-    || (a.pinned && b.pinned ? (b.pinned_at || 0) - (a.pinned_at || 0) : 0));
+    || activityTime(b.last_message_at || b.created_at) - activityTime(a.last_message_at || a.created_at));
+}
+async function refreshConversations() {
+  if (document.querySelector(".conversation-row.editing, .conversation-menu:popover-open")) return;
+  const conversations = await api("/conversations");
+  if (JSON.stringify(conversations) !== JSON.stringify(state.conversations)) {
+    state.conversations = conversations; renderConversations(); renderSearchResults();
+  }
 }
 function renderConversations() {
   updatePageTitle();
@@ -268,11 +285,15 @@ $("conversation-action-form").onsubmit = handle(async () => {
 $("conversation-search").oninput = renderSearchResults;
 async function newConversation(title = "Новый чат") {
   const conversation = await api("/conversations", { method: "POST", body: { title } });
+  if (state.conversation === null && attachmentDrafts.has("new")) {
+    attachmentDrafts.set(conversation.id, attachmentDrafts.get("new")); attachmentDrafts.delete("new");
+  }
   state.conversations.push(conversation); await openConversation(conversation.id); return conversation.id;
 }
 $("new-chat").onclick = handle(async () => {
   if (state.conversation !== null) {
     state.conversation = null; state.tasks = [];
+    renderAttachments();
     $("message").value = ""; resizeComposer();
     renderMessages([]); renderTasks(); renderConversations();
   }
@@ -281,6 +302,7 @@ $("new-chat").onclick = handle(async () => {
 });
 async function openConversation(id) {
   state.conversation = id; state.tasks = []; renderTasks(); renderConversations();
+  renderAttachments();
   await showView("chat", "conversation"); await loadMessages(id);
 }
 // ---------------------------------------------------------------------------------------------
@@ -371,7 +393,7 @@ function parseJson(text) { try { return JSON.parse(text); } catch { return undef
 function toolHint(name, args) {
   if (!args || typeof args !== "object") return "";
   const value = args.path ?? args.pattern ?? args.query ?? args.name ?? args.command ?? args.text ?? args.content ?? "";
-  return shorten(typeof value === "string" ? value : JSON.stringify(value), 70);
+  return (name === "run_shell" && args.shell === "powershell" ? "PowerShell · " : "") + shorten(typeof value === "string" ? value : JSON.stringify(value), 70);
 }
 function toolOutcome(content) {
   const payload = parseJson(content);
@@ -417,7 +439,7 @@ function messageBlocks(messages) {
       let call = message.tool_call_id ? byId.get(message.tool_call_id) : undefined;
       if (!call) call = waiting.find(item => item.result === undefined);
       if (call) call.result = message.content ?? ""; else blocks.push({ kind: "tools", calls: [{ id: message.id, name: message.name || "tool", arguments: {}, result: message.content ?? "" }] });
-    } else blocks.push({ kind: "user", content: message.content || "" });
+    } else blocks.push({ kind: "user", content: message.content || "", attachments: message.attachments || [] });
   }
   return blocks;
 }
@@ -432,8 +454,15 @@ function renderMessages(messages) {
   else for (const block of messageBlocks(visibleMessages)) {
     if (block.kind === "tools") { const run = element("div", undefined, "tool-run"); block.calls.forEach(call => run.append(renderToolCall(call))); container.append(run); continue; }
     const article = element("article", undefined, "message " + (block.kind === "user" ? "user" : "assistant"));
-    article.append(element("span", block.kind === "user" ? "ВЫ" : "NEMO", "message-label"));
-    if (block.kind === "assistant") article.append(renderMarkdown(block.content)); else article.append(document.createTextNode(block.content));
+    article.setAttribute("aria-label", block.kind === "user" ? "Ваше сообщение" : "Ответ ассистента");
+    if (block.attachments?.length) {
+      article.classList.add("has-attachments");
+      const files = element("div", undefined, "message-attachments");
+      block.attachments.forEach(file => files.append(attachmentCard(file, null, true))); article.append(files);
+    }
+    if (block.kind === "assistant") article.append(renderMarkdown(block.content));
+    else if (block.content) article.append(block.attachments?.length
+      ? element("div", block.content, "user-message-text") : document.createTextNode(block.content));
     container.append(article);
   }
   container.scrollTop = container.scrollHeight;
@@ -442,6 +471,13 @@ state.welcome = $("welcome");
 async function loadMessages(id) {
   const messages = await api(`/conversations/${id}/messages`);
   if (state.conversation !== id) return;
+  const conversation = state.conversations.find(chat => chat.id === id);
+  const latest = messages.reduce((time, message) => Math.max(time, activityTime(message.created_at)), 0);
+  if (conversation && latest > activityTime(conversation.last_message_at || conversation.created_at)) {
+    conversation.last_message_at = new Date(latest).toISOString();
+    if (!document.querySelector(".conversation-row.editing, .conversation-menu:popover-open")) renderConversations();
+    renderSearchResults();
+  }
   const atBottom = $("messages").scrollHeight - $("messages").scrollTop - $("messages").clientHeight < 120;
   const scroll = $("messages").scrollTop;
   renderMessages(messages);
@@ -452,29 +488,63 @@ async function loadMessages(id) {
   state.tasks = tasks; renderTasks();
 }
 function renderTasks() {
-  const container = $("task-status"); container.replaceChildren(); container.hidden = !state.tasks.length;
+  const container = $("task-status"); container.replaceChildren();
   const task = state.tasks.findLast(t => ["queued", "running"].includes(t.status)) || state.tasks[state.tasks.length - 1];
-  if (!task) return;
+  container.hidden = !task || task.status === "completed";
+  if (container.hidden) return;
   container.append(element("span", (statuses[task.status] || task.status) + (task.execution_available === false && task.status === "queued" ? " · ожидает подключения сервиса агента" : "")));
   if (["queued", "running"].includes(task.status)) { const button = element("button", "Отменить"); button.onclick = handle(async () => { await api(`/tasks/${task.task_id}/cancel`, { method: "POST" }); await loadMessages(state.conversation); }); container.append(button); }
   if (task.status === "failed") container.append(element("span", typeof task.error === "string" ? task.error : "Не удалось выполнить задачу"));
 }
 let sendingMessage = false;
+function formatFileSize(size) {
+  if (size < 1024) return `${size} Б`;
+  return size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} КБ` : `${(size / (1024 * 1024)).toFixed(1)} МБ`;
+}
+function attachmentCard(file, remove, sent = false) {
+  const card = element("div", undefined, "attachment-card" + (file.uploading ? " uploading" : ""));
+  const badge = element("span", undefined, "attachment-icon"); badge.append(icon("document"));
+  const info = element("div", undefined, "attachment-info");
+  const name = element("strong", file.name); name.title = file.name;
+  const extension = file.name.includes(".") ? file.name.split(".").pop().toUpperCase().slice(0, 8) : "ФАЙЛ";
+  info.append(name, element("small", sent ? "Документ" : file.uploading ? "Загружается…" : `${extension} · ${formatFileSize(file.size)}`));
+  card.append(badge, info);
+  if (remove) {
+    const button = element("button", undefined, "attachment-remove icon-button");
+    button.type = "button"; button.title = "Убрать из сообщения";
+    button.setAttribute("aria-label", `Убрать файл «${file.name}» из сообщения`);
+    button.append(icon("close")); button.onclick = remove; card.append(button);
+  }
+  return card;
+}
+function renderAttachments() {
+  const container = $("composer-attachments"), files = draftAttachments();
+  container.replaceChildren(); container.hidden = files.length === 0;
+  for (const file of files) container.append(attachmentCard(file, () => {
+    files.splice(files.indexOf(file), 1); renderAttachments();
+  }));
+  syncSendButton();
+}
 function syncSendButton() {
-  $("send").disabled = sendingMessage || !$("message").value.trim();
+  const files = draftAttachments();
+  $("send").disabled = sendingMessage || files.some(file => file.uploading) || (!$("message").value.trim() && !files.length);
+  $("chat-upload").disabled = sendingMessage;
   $("send").setAttribute("aria-busy", String(sendingMessage));
 }
 $("message-form").onsubmit = async event => {
   event.preventDefault();
   const original = $("message").value;
   const text = original.trim();
-  if (!text || sendingMessage) { syncSendButton(); return; }
+  const attachments = [...draftAttachments()];
+  if ((!text && !attachments.length) || attachments.some(file => file.uploading) || sendingMessage) { syncSendButton(); return; }
   sendingMessage = true; syncSendButton();
   try {
-    if (!state.conversation) await newConversation(text.slice(0, 60));
+    if (!state.conversation) await newConversation(text.slice(0, 60) || attachments[0].name.slice(0, 60));
     const id = state.conversation;
-    await api(`/conversations/${id}/messages`, { method: "POST", body: { message: text } });
+    await api(`/conversations/${id}/messages`, { method: "POST", body: { message: text, file_ids: attachments.map(file => file.id) } });
+    attachmentDrafts.set(id, draftAttachments(id).filter(file => !attachments.includes(file)));
     if (state.conversation === id) {
+      renderAttachments();
       if ($("message").value === original) $("message").value = "";
       resizeComposer(); await loadMessages(id);
       if (state.conversation === id && state.view === "chat") $("message").focus();
@@ -506,10 +576,32 @@ async function loadFiles() {
   if (!files.length) empty(container, "Пока нет файлов. Загрузите первый документ.");
   for (const file of files) container.append(record(file.name, `${(file.size / 1024).toFixed(1)} КБ · в вашем пространстве`));
 }
-$("upload").onclick = $("chat-upload").onclick = () => $("file-input").click();
+let uploadDestination = null;
+$("upload").onclick = () => { uploadDestination = null; $("file-input").click(); };
+$("chat-upload").onclick = () => { uploadDestination = attachmentKey(); $("file-input").click(); };
 $("file-input").onchange = handle(async () => {
-  const file = $("file-input").files[0]; if (!file) return;
-  try { if (file.size > 10 * 1024 * 1024) throw new Error("Максимальный размер файла — 10 МБ"); const form = new FormData(); form.append("file", file); await api("/files", { method: "POST", body: form }); toast(`Файл «${file.name}» загружен`); if (state.view === "files") await loadFiles(); }
+  const selected = [...$("file-input").files], destination = uploadDestination;
+  const files = destination === null ? null : draftAttachments(destination);
+  try {
+    for (const file of selected) {
+      if (files?.length >= 8) { toast("К сообщению можно прикрепить до 8 файлов"); break; }
+      if (file.size > 10 * 1024 * 1024) { toast(`Файл «${file.name}» больше 10 МБ`); continue; }
+      const entry = { name: file.name, size: file.size, uploading: true };
+      if (files) { files.push(entry); if (attachmentKey() === destination) renderAttachments(); }
+      try {
+        const form = new FormData(); form.append("file", file);
+        const uploaded = await api("/files", { method: "POST", body: form });
+        Object.assign(entry, uploaded, { uploading: false });
+        const duplicate = files?.find(other => other !== entry && other.id === uploaded.id);
+        if (duplicate) files.splice(files.indexOf(duplicate), 1);
+        if (!files) toast(`Файл «${file.name}» загружен`);
+      } catch (error) {
+        if (files?.includes(entry)) files.splice(files.indexOf(entry), 1);
+        toast(error.message);
+      } finally { if (files && attachmentKey() === destination) renderAttachments(); }
+    }
+    if (state.view === "files") await loadFiles();
+  }
   finally { $("file-input").value = ""; }
 });
 async function loadReminders() {
@@ -558,7 +650,7 @@ $("external-load").onclick = handle(async () => { const data = await api("/exter
 setInterval(async () => {
   if (!state.user || document.hidden || state.polling) return;
   state.polling = true;
-  try { if (state.view === "chat" && state.conversation) await loadMessages(state.conversation); if (state.view === "reminders") await loadReminders(); }
+  try { if (state.view === "chat" && state.conversation) await loadMessages(state.conversation); if (state.view === "reminders") await loadReminders(); await refreshConversations(); }
   catch (error) { /* Network errors are surfaced by user actions; polling resumes automatically. */ }
   finally { state.polling = false; }
 }, 5000);

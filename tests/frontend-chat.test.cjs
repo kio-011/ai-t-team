@@ -19,7 +19,7 @@ function node(tag = "div") {
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; },
     querySelector(selector) { return descendants(this).find(child => child.classList?.contains(selector.slice(1))) || null; },
-    remove() {}, focus() {},
+    remove() {}, focus() {}, click() {},
     showModal() { this.open = true; }, close() { this.open = false; },
     setAttribute() {}, addEventListener() {},
   };
@@ -39,6 +39,7 @@ async function app() {
   const requests = [];
   let created = 0;
   const savedConversations = new Map();
+  const uploadedFiles = new Map();
   let history = [];
   const context = vm.createContext({
     document: { getElementById: get, createElement: node, createElementNS: (_, tag) => node(tag),
@@ -49,7 +50,7 @@ async function app() {
       querySelector: () => null, addEventListener() {} },
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     localStorage: { getItem() { return null; } },
-    FormData: class {}, setInterval() {}, setTimeout() {}, clearTimeout() {}, console,
+    FormData: class { constructor() { this.items = new Map(); } append(key, value) { this.items.set(key, value); } }, setInterval() {}, setTimeout() {}, clearTimeout() {}, console,
     fetch: async (url, options) => {
       const method = options.method;
       requests.push({ url, method });
@@ -65,8 +66,13 @@ async function app() {
         data = { ...savedConversations.get(id), pinned, pinned_at: pinned ? 1700000001 : null };
         savedConversations.set(id, { ...data });
       } else if (method === "POST" && url.endsWith("/messages")) {
-        history = [{ role: "user", content: JSON.parse(options.body).message }];
+        const payload = JSON.parse(options.body);
+        history = [{ role: "user", content: payload.message, attachments: (payload.file_ids || []).map(id => uploadedFiles.get(id)) }];
         data = { task_id: "task-1", status: "queued" };
+      } else if (method === "POST" && url === "/api/v1/files") {
+        const file = options.body.items.get("file");
+        data = { id: "file-" + (uploadedFiles.size + 1), name: file.name, size: file.size };
+        uploadedFiles.set(data.id, data);
       } else if (method === "GET" && url.endsWith("/messages")) data = history;
       else if (["/api/v1/files", "/api/v1/reminders", "/api/v1/notifications"].includes(url)) data = [];
       else if (url === "/api/v1/integrations") data = { google: { configured: false, connected: false }, external_calendar: { configured: false } };
@@ -82,8 +88,64 @@ async function app() {
   const clickNew = () => get("new-chat").onclick({ preventDefault() {}, currentTarget: { tagName: "BUTTON" } });
   const clickNav = name => nav.find(button => button.dataset.view === name).onclick({ preventDefault() {}, currentTarget: { tagName: "BUTTON" } });
   const rows = () => descendants(get("conversations")).filter(child => child.classList?.contains("conversation-row"));
-  return { get, state, requests, clickNew, clickNav, nav, rows };
+  const call = (name, ...args) => { context.testArgs = args; return vm.runInContext(`${name}(...testArgs)`, context); };
+  return { get, state, requests, clickNew, clickNav, nav, rows, call };
 }
+
+test("completed requests hide their status while running requests and failures remain visible", async () => {
+  const ui = await app();
+  ui.state.tasks = [{ status: "completed" }];
+  ui.call("renderTasks");
+  assert.equal(ui.get("task-status").hidden, true);
+  assert.equal(ui.get("task-status").children.length, 0);
+  ui.state.tasks = [{ status: "running" }];
+  ui.call("renderTasks");
+  assert.equal(ui.get("task-status").hidden, false);
+  assert.ok(ui.get("task-status").children.some(child => child.textContent === "Отменить"));
+  ui.state.tasks = [{ status: "failed", error: "Нет связи" }];
+  ui.call("renderTasks");
+  assert.equal(ui.get("task-status").hidden, false);
+  assert.ok(ui.get("task-status").children.some(child => child.textContent === "Нет связи"));
+});
+
+test("an uploaded file appears in the composer and stays in history after a file-only send", async () => {
+  const ui = await app();
+  ui.get("chat-upload").onclick();
+  ui.get("file-input").files = [{ name: "plain.txt", size: 67 }];
+  await ui.get("file-input").onchange({ preventDefault() {} });
+  assert.equal(ui.get("composer-attachments").hidden, false);
+  assert.equal(ui.get("send").disabled, false);
+  assert.ok(descendants(ui.get("composer-attachments")).some(el => el.textContent === "plain.txt"));
+  await ui.get("message-form").onsubmit({ preventDefault() {} });
+  assert.equal(ui.get("composer-attachments").hidden, true);
+  assert.equal(ui.get("send").disabled, true);
+  assert.ok(descendants(ui.get("messages")).some(el => el.classList?.contains("message-attachments")));
+  assert.ok(descendants(ui.get("messages")).some(el => el.textContent === "plain.txt"));
+});
+
+test("removing an attachment clears the draft without deleting the uploaded workspace file", async () => {
+  const ui = await app();
+  ui.get("chat-upload").onclick();
+  ui.get("file-input").files = [{ name: "notes.txt", size: 10 }];
+  await ui.get("file-input").onchange({ preventDefault() {} });
+  const remove = descendants(ui.get("composer-attachments")).find(el => el.classList?.contains("attachment-remove"));
+  remove.onclick();
+  assert.equal(ui.get("composer-attachments").hidden, true);
+  assert.equal(ui.get("send").disabled, true);
+  assert.equal(ui.requests.filter(r => r.method === "DELETE").length, 0);
+});
+
+test("chats follow last message time within pinned and recent groups", async () => {
+  const ui = await app();
+  ui.state.conversations = [
+    { id: "old-active", title: "Старый, но активный", created_at: 1700000000, last_message_at: "2026-12-07T12:00:00Z" },
+    { id: "new-idle", title: "Новый без сообщений", created_at: 1700001000 },
+    { id: "pin-active", title: "Активный закреплённый", pinned: true, pinned_at: 1, last_message_at: "2026-12-07T10:00:00Z" },
+    { id: "pin-idle", title: "Ранее закреплённый", pinned: true, pinned_at: 2, last_message_at: 1700002000 },
+  ];
+  ui.call("renderConversations");
+  assert.deepEqual(ui.rows().map(row => row.dataset.conversationId), ["pin-active", "pin-idle", "old-active", "new-idle"]);
+});
 
 test("repeated New chat opens a draft without creating records or erasing its text", async () => {
   const ui = await app();

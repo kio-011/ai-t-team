@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="dark"><meta name="description" content="nemo — ваш персональный AI-ассистент">
+  <meta name="color-scheme" content="dark"><meta name="description" content="Nemo — ваш персональный AI-ассистент">
   <title>Nemo</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" sizes="any">
   <link rel="stylesheet" href="/assets/style.css"><script src="/assets/app.js" defer></script>
@@ -10,7 +10,7 @@
 <body>
   <div id="toast" role="status" aria-live="polite" hidden></div>
   <section id="auth" class="auth-shell">
-    <div class="auth-intro"><a class="brand" href="/" aria-label="nemo — главная"><img src="/assets/icon.svg" alt="">nemo<span class="brand-dot">.</span></a>
+    <div class="auth-intro"><a class="brand" href="/" aria-label="Nemo — главная"><img src="/assets/icon.svg" alt="">Nemo<span class="brand-dot">.</span></a>
       <p class="eyebrow">МЕНЬШЕ РУТИНЫ. БОЛЬШЕ ВОЗМОЖНОСТЕЙ.</p><h1>Место, где мысли<br>становятся делами.</h1>
       <p class="intro-copy">Чаты, файлы и планы — в одном пространстве.<br>Начните на сайте. Продолжите в терминале.</p>
       <div class="orbit" aria-hidden="true"><div class="orbit-center">n</div><span class="orbit-label label-files">Ваши файлы</span><span class="orbit-label label-plans">Ваши планы</span><span class="orbit-label label-ideas">Ваши идеи</span></div>
@@ -40,7 +40,7 @@
       <section id="view-chat" class="view chat-view chat-empty">
         <div id="messages" class="messages" aria-live="polite"><div id="welcome" class="welcome"><h1 class="welcome-caption">С чего начнём сегодня?</h1></div></div>
         <div id="task-status" class="task-status" role="status" hidden></div>
-        <div class="composer-area"><form id="message-form" class="composer"><button id="chat-upload" class="icon-button" type="button" title="Прикрепить файл" aria-label="Прикрепить файл"><svg class="icon"><use href="/assets/icons.svg#attach"/></svg></button><label for="message" class="sr-only">Сообщение для nemo</label><textarea id="message" rows="1" maxlength="32000" placeholder="Спросите nemo…" required></textarea><button id="send" class="send-button" type="submit" aria-label="Отправить сообщение" title="Отправить" disabled><svg class="icon"><use href="/assets/icons.svg#send"/></svg></button></form><p class="composer-note">nemo может ошибаться. Проверяйте важную информацию.<span>Shift + Enter — новая строка</span></p></div>
+        <div class="composer-area"><form id="message-form" class="composer"><div id="composer-attachments" class="composer-attachments" aria-label="Прикреплённые файлы" aria-live="polite" hidden></div><button id="chat-upload" class="icon-button" type="button" title="Прикрепить файл" aria-label="Прикрепить файл"><svg class="icon"><use href="/assets/icons.svg#attach"/></svg></button><label for="message" class="sr-only">Сообщение для Nemo</label><textarea id="message" rows="1" maxlength="32000" placeholder="Спросите Nemo…"></textarea><button id="send" class="send-button" type="submit" aria-label="Отправить сообщение" title="Отправить" disabled><svg class="icon"><use href="/assets/icons.svg#send"/></svg></button></form><p class="composer-note">Nemo может ошибаться. Проверяйте важную информацию.<span>Shift + Enter — новая строка</span></p></div>
       </section>
       <section id="view-files" class="view content-view" hidden><span class="eyebrow">ВАШИ МАТЕРИАЛЫ</span><h1>Файлы под рукой</h1><p class="muted">Документы и инструкции доступны в вашем серверном пространстве.</p><button id="upload" class="upload-box"><span class="upload-symbol">＋</span><strong>Выберите файл для загрузки</strong><span>AGENTS.md, SKILL.md и другие документы · до 10 МБ</span></button><div id="file-list" class="record-list"></div></section>
       <section id="view-reminders" class="view content-view" hidden><span class="eyebrow">ОСВОБОДИТЕ ГОЛОВУ</span><h1>Всё в своё время</h1><p class="muted">Напоминания сохраняются, даже когда сайт закрыт. Уведомления появятся здесь.</p><form id="reminder-form" class="panel form-grid"><div class="full"><label for="reminder-text">О чём напомнить</label><input id="reminder-text" maxlength="2000" placeholder="Например, подготовиться к встрече" required></div><div><label for="reminder-date">Дата и время</label><input id="reminder-date" type="datetime-local" required></div><div><label for="recurrence">Повторение</label><select id="recurrence"><option value="none">Без повторения</option><option value="daily">Каждый день</option><option value="weekly">Каждую неделю</option></select></div><p id="reminder-tz" class="muted full"></p><button class="primary" type="submit">Создать напоминание</button></form><h2>Запланировано</h2><div id="reminder-list" class="record-list"></div><h2>Уведомления</h2><div id="notification-list" class="record-list"></div></section>
@@ -52,7 +52,7 @@
       </section>
     </main>
   </div>
-  <input id="file-input" type="file" hidden>
+  <input id="file-input" type="file" multiple hidden>
   <dialog id="chat-search-dialog" class="chat-search-dialog" aria-labelledby="chat-search-title">
     <h2 id="chat-search-title" class="sr-only">Поиск чатов</h2>
     <div class="search-dialog-heading"><form id="chat-search-form" role="search"><label for="conversation-search" class="sr-only">Поиск по названию чата</label><input id="conversation-search" type="search" placeholder="Поиск…" autocomplete="off"><button id="chat-search-clear" class="search-clear" type="button" hidden>Очистить</button></form><button id="chat-search-close" class="icon-button" aria-label="Закрыть поиск"><svg class="icon"><use href="/assets/icons.svg#close"/></svg></button></div>

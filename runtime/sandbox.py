@@ -21,6 +21,7 @@ from typing import Any
 import docker
 from docker.errors import APIError, DockerException, ImageNotFound, NotFound
 from docker.models.containers import Container
+from docker.models.images import Image
 
 from observability.tracing import span
 from runtime.errors import (
@@ -102,9 +103,9 @@ class DockerSandbox:
         _, normalized = self.workspace.resolve(user_id, relative)
         return f"{base}/{normalized}"
 
-    def _require_image(self, client: docker.DockerClient) -> None:
+    def _require_image(self, client: docker.DockerClient) -> Image:
         try:
-            client.images.get(self.image)
+            return client.images.get(self.image)
         except ImageNotFound as exc:
             raise SandboxUnavailable(
                 f"Образ sandbox '{self.image}' не найден. "
@@ -121,6 +122,7 @@ class DockerSandbox:
 
     def _ensure_sync(self, user_id: str) -> Container:
         client = self._docker()
+        image = self._require_image(client)
         name = self._container_name(user_id)
         try:
             container = client.containers.get(name)
@@ -128,12 +130,16 @@ class DockerSandbox:
             container = None
         if container is not None:
             container.reload()
+            if container.image.id != image.id:
+                # Rebuilt sandboxes gain new runtimes on their next use; workspace is a bind mount.
+                container.remove(force=True)
+                container = None
+        if container is not None:
             if container.status != "running":
                 container.start()
                 container.reload()
             return container
 
-        self._require_image(client)
         host_path = str(self.workspace.user_root(user_id, create=True).resolve())
         try:
             return client.containers.run(
@@ -289,15 +295,24 @@ class DockerSandbox:
         user_id: str,
         task_id: str,
         command: str,
+        shell: str = "bash",
         cwd: str | None = None,
         timeout_seconds: int | None = None,
         conversation_id: str | None = None,
         traceparent: str | None = None,
     ) -> ExecResult:
+        if not command.strip():
+            raise ToolExecutionError("Пустая команда")
+        if shell == "bash":
+            command_line = ["/bin/bash", "--noprofile", "--norc", "-c", command]
+        elif shell == "powershell":
+            command_line = ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command]
+        else:
+            raise ToolExecutionError("Допустимые оболочки: bash, powershell")
         return await self.execute(
             user_id=user_id,
             task_id=task_id,
-            command=command,
+            command=command_line,
             cwd=cwd,
             timeout_seconds=timeout_seconds,
             conversation_id=conversation_id,

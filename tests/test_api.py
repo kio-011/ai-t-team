@@ -44,6 +44,29 @@ def conversation(client):
     return client.post("/api/v1/conversations", json={"title": "Мой проект"}).json()["id"]
 
 
+def test_local_chat_order_uses_latest_message_after_reload(client, monkeypatch):
+    register(client)
+    clock = iter((100, 200, 300))
+    monkeypatch.setattr("api.gateway.now", lambda: next(clock))
+    older, newer = conversation(client), conversation(client)
+    response = client.post(f"/api/v1/conversations/{older}/messages", json={"message": "Новое сообщение"})
+    assert response.status_code == 202
+    chats = client.get("/api/v1/conversations").json()
+    assert [chat["id"] for chat in chats] == [newer, older]
+    assert chats[-1]["last_message_at"] == 300
+
+
+def test_local_file_only_message_keeps_attachment_card_data(client):
+    register(client)
+    file = client.post("/api/v1/files", files={"file": ("plain.txt", b"hello")}).json()
+    chat = conversation(client)
+    response = client.post(f"/api/v1/conversations/{chat}/messages", json={"file_ids": [file["id"]]})
+    assert response.status_code == 202
+    history = client.get(f"/api/v1/conversations/{chat}/messages").json()
+    assert history[0]["content"] == ""
+    assert history[0]["attachments"] == [{"id": file["id"], "name": "plain.txt", "size": 5}]
+
+
 def test_authentication_csrf_and_validation(client):
     assert client.get("/api/v1/me").status_code == 401
     assert client.post("/api/v1/auth/register", headers={"X-Nemo-Client": ""}, json={}).status_code == 403

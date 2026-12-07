@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import UUID, uuid4, uuid5
 
 import httpx
-from sqlalchemy import inspect, select, update
+from sqlalchemy import func, inspect, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -17,6 +17,7 @@ from agent_core.agent import Agent
 from agent_core.contracts import AgentRequest, ToolDefinition, ToolResult
 from agent_core.github import github_mcp_client, register_github_tools
 from agent_core.litellm import LiteLLMClient, LiteLLMConfig
+from agent_core.mcp import MCPError
 from agent_core.tools import ToolExecutor, ToolRegistry
 from integrations.agent_bridge import (
     AgentContext,
@@ -24,6 +25,7 @@ from integrations.agent_bridge import (
     MemoryLLM,
     RecordedLLM,
     active_context,
+    active_input,
     call_context,
 )
 from integrations.participant4_tools import register_application_tools
@@ -34,10 +36,11 @@ from observability.usage import DbUsageRecorder
 from runtime.errors import RuntimeFailure
 from runtime.service import RuntimeService
 from storage.database import Database
+from storage.models import MessageRow
 
 from .db import DevRecord, User
 from .security import fail
-from .shared import Conversation, SharedUser, Task, utcnow
+from .shared import Conversation, SharedUser, Task, upgrade_dev_attachments, utcnow
 
 log = logging.getLogger("nemo")
 
@@ -81,6 +84,9 @@ class IntegratedGateway:
             {"type": "object", "properties": {"content": {"type": "string", "minLength": 1, "maxLength": 4000}},
              "required": ["content"], "additionalProperties": False}, self._remember))
         self.github = None
+        self.github_error = None
+        self.github_retry = None
+        self.github_retry_interval = 60.0
         self.instructions = SandboxInstructionLoader(self.runtime)
         self.agent = Agent(self.llm, ToolExecutor(self.registry), memory=AgentMemory(self.memory),
                            context_manager=AgentContext(self.memory,
@@ -98,6 +104,8 @@ class IntegratedGateway:
         role = self.settings.role
         if self.settings.dev_mode:
             await self.db.create_all()
+            async with self.db.engine.begin() as connection:
+                await connection.run_sync(upgrade_dev_attachments)
         if role != "worker":
             await self.import_legacy()
         if role == "web":
@@ -105,8 +113,8 @@ class IntegratedGateway:
             # очередь запускает worker (отдельный контейнер с доступом к Docker).
             return
         if os.getenv("GITHUB_MCP_TOKEN", "").strip():
-            self.github = github_mcp_client(self.http)
-            await register_github_tools(self.github, self.registry)
+            if not await self._connect_github():
+                self.github_retry = asyncio.create_task(self._retry_github(), name="nemo-github-reconnect")
         if await self.runtime.sandbox.health():
             register_sandbox_tools(self.registry, self.runtime, loader=self.instructions)
             self.janitor = asyncio.create_task(self._janitor(), name="nemo-sandbox-janitor")
@@ -116,6 +124,36 @@ class IntegratedGateway:
         if self.memory.long_term.embedder is not None:
             self.backfill = asyncio.create_task(self._backfill_embeddings(), name="nemo-embedding-backfill")
         self.worker = asyncio.create_task(self._worker(), name="nemo-worker")
+
+    async def _close_mcp(self, client):
+        try:
+            await asyncio.wait_for(client.aclose(), timeout=3)
+        except Exception as exc:
+            # Session termination can also be denied by the remote server.
+            log.warning("Не удалось закрыть сессию GitHub MCP: %s", type(exc).__name__)
+
+    async def _connect_github(self):
+        client = github_mcp_client(self.http)
+        try:
+            names = await register_github_tools(client, self.registry)
+        except asyncio.CancelledError:
+            await self._close_mcp(client)
+            raise
+        except (MCPError, httpx.HTTPError, ValueError) as exc:
+            self.github_error = exc.info.code if isinstance(exc, MCPError) else "github_unavailable"
+            await self._close_mcp(client)
+            log.warning("GitHub MCP не подключён (%s). Nemo продолжает работу; повтор через %s сек.",
+                self.github_error, self.github_retry_interval)
+            return False
+        self.github, self.github_error = client, None
+        log.info("GitHub MCP подключён: %s инструментов", len(names))
+        return True
+
+    async def _retry_github(self):
+        while not self.stop.is_set():
+            await asyncio.sleep(self.github_retry_interval)
+            if await self._connect_github():
+                return
 
     async def _backfill_embeddings(self):
         """Один раз при старте: векторы для записей памяти, созданных до включения эмбеддингов."""
@@ -149,8 +187,12 @@ class IntegratedGateway:
 
     async def close(self):
         self.stop.set()
-        for background in (self.janitor, self.backfill, self.worker):
+        for background in (self.github_retry, self.janitor, self.backfill, self.worker):
             if background:
+                if background is self.worker and not background.done():
+                    # Let a polling DB transaction finish before cancelling the worker.
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(asyncio.shield(background), timeout=1)
                 background.cancel()
                 with suppress(asyncio.CancelledError):
                     await background
@@ -163,10 +205,15 @@ class IntegratedGateway:
                 job.cancel()
             await asyncio.gather(*jobs, return_exceptions=True)
         if self.github:
-            await self.github.aclose()
-        await self.runtime.sandbox.close()
-        await self.http.aclose()
-        await self.memory.close()
+            await self._close_mcp(self.github)
+            self.github = None
+        try:
+            await self.runtime.sandbox.close()
+        finally:
+            try:
+                await self.http.aclose()
+            finally:
+                await self.memory.close()
 
     @staticmethod
     def chat_data(row):
@@ -210,7 +257,16 @@ class IntegratedGateway:
                     return self.chat_data(row)
                 rows = (await db.scalars(select(Conversation).where(Conversation.user_id == UUID(user_id),
                     Conversation.deleted_at.is_(None)).order_by(Conversation.created_at, Conversation.id))).all()
-                return [self.chat_data(row) for row in rows]
+                activity = {}
+                for model in (MessageRow, Task):
+                    query = select(model.conversation_id, func.max(model.created_at)).where(
+                        model.user_id == UUID(user_id)).group_by(model.conversation_id)
+                    for chat_id, timestamp in await db.execute(query):
+                        if timestamp:
+                            activity[chat_id] = max(activity.get(chat_id, aware(timestamp)), aware(timestamp))
+                result = [{**self.chat_data(row), "last_message_at":
+                    max(aware(row.created_at), activity.get(row.id, aware(row.created_at))).isoformat()} for row in rows]
+                return sorted(result, key=lambda chat: chat["last_message_at"])
             if parts[0] == "conversations" and len(parts) >= 2:
                 chat = await self._chat(db, parts[1], user_id)
                 if len(parts) == 2 and method == "PATCH":
@@ -231,9 +287,16 @@ class IntegratedGateway:
                 if len(parts) == 3 and parts[2] == "messages":
                     if method == "GET":
                         return await self._messages(db, chat)
+                    files = {str(file.id): file for file in await self.runtime.list_files(user_id=user_id)} if payload.get("file_ids") else {}
+                    attachments = []
+                    for file_id in dict.fromkeys(map(str, payload.get("file_ids", []))):
+                        file = files.get(file_id)
+                        if not file:
+                            fail(404, "file_not_found", "Прикреплённый файл не найден")
+                        attachments.append({"id": str(file.id), "name": file.path, "size": file.size_bytes})
                     task = Task(id=uuid4(), user_id=UUID(user_id), conversation_id=chat.id,
                         message=payload["message"], source=payload.get("source", "web"), status="queued",
-                        created_at=utcnow(), traceparent=traceparent, request_id=request_id)
+                        created_at=utcnow(), traceparent=traceparent, request_id=request_id, attachments=attachments)
                     db.add(task)
                     return self.task_data(task)
             if parts[0] == "tasks" and len(parts) in (2, 3):
@@ -257,7 +320,8 @@ class IntegratedGateway:
 
     async def _messages(self, db, chat):
         messages = await self.memory.short_term.get_messages(str(chat.id), limit=500)
-        result = [{"id": m.id, "role": m.role, "content": m.content,
+        result = [{"id": m.id, "role": m.role, "content": m.metadata.get("user_content", m.content),
+                   "attachments": m.metadata.get("attachments", []),
                    "task_id": m.task_id, "created_at": aware(m.created_at).isoformat(),
                    "tool_calls": [c.to_openai() for c in m.tool_calls],
                    "tool_call_id": m.tool_call_id} for m in messages]
@@ -269,6 +333,7 @@ class IntegratedGateway:
             if str(task.id) not in represented:
                 result.append({"id": str(uuid5(task.id, "queued-user")), "role": "user",
                     "content": task.message, "task_id": str(task.id),
+                    "attachments": task.attachments or [],
                     "created_at": aware(task.created_at).isoformat()})
         return sorted(result, key=lambda message: message["created_at"])
 
@@ -331,8 +396,9 @@ class IntegratedGateway:
     async def _run(self, task, signal):
         monitor = asyncio.create_task(self._monitor(task, signal))
         request = AgentRequest(str(task.user_id), str(task.conversation_id), str(task.id),
-                               task.message, task.source, workspace_id=str(task.user_id), traceparent=task.traceparent)
+                               task.message or "Прикреплены файлы.", task.source, workspace_id=str(task.user_id), traceparent=task.traceparent)
         token = active_context.set(request)
+        input_token = active_input.set({"attachments": task.attachments or [], "user_content": task.message})
         status, content, error = "failed", None, "Не удалось выполнить задачу"
         try:
             result = await asyncio.wait_for(self.agent.run(request, cancel_event=signal), timeout=300)
@@ -356,6 +422,7 @@ class IntegratedGateway:
                     if lease and lease.task_id == str(task.id):
                         await self.runtime.cancel(str(task.user_id))
             active_context.reset(token)
+            active_input.reset(input_token)
             self.instructions.forget(str(task.id))
             async with self.db.session() as db:
                 await db.execute(update(Task).where(Task.id == task.id, Task.worker_id == self.worker_id,

@@ -310,7 +310,7 @@ def create_app(settings: Settings | None = None, gateway=None):
     @app.post(PREFIX + "/conversations/{conversation_id}/messages", status_code=202)
     async def send_message(conversation_id: UUID, payload: MessageInput, request: Request, user=Depends(current_user)):
         return await forward(request, user, "POST", f"/conversations/{conversation_id}/messages",
-                             {**payload.model_dump(), "source": request.state.source})
+                             {**payload.model_dump(mode="json"), "source": request.state.source})
 
     @app.get(PREFIX + "/tasks/{task_id}")
     async def task(task_id: UUID, request: Request, user=Depends(current_user)):

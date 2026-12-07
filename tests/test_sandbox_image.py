@@ -51,9 +51,11 @@ def test_only_the_tools_package_is_copied_into_the_image():
     assert copies == ["nemo_tools /opt/nemo/nemo_tools"]
 
 
-def test_image_contains_no_network_installs_or_secrets():
+def test_image_installs_powershell_from_microsoft_without_application_secrets():
     text = DOCKERFILE.lower()
-    for forbidden in ("pip install", "curl ", "wget ", "apt-get", "secret", "token", "password"):
+    assert "https://packages.microsoft.com/config/debian/" in text
+    assert "install -y --no-install-recommends powershell" in text
+    for forbidden in ("pip install", "copy .env", "secret", "token", "password"):
         assert forbidden not in text, forbidden
 
 
@@ -145,7 +147,7 @@ IMAGE = os.getenv("NEMO_TEST_P2_IMAGE", "nemo-sandbox:latest")
 
 
 @pytest.fixture
-async def real_sandbox(tmp_path, session_factory):
+async def real_sandbox(tmp_path, session_factory, ids):
     import docker as docker_sdk
     from docker.errors import DockerException, ImageNotFound
 
@@ -167,7 +169,7 @@ async def real_sandbox(tmp_path, session_factory):
         user=f"{os.getuid()}:{os.getgid()}",
     )
     yield sandbox, workspace
-    await sandbox.cleanup_all()
+    await sandbox.cancel(ids["user_id"])
     await sandbox.close()
     client.close()
 
@@ -234,3 +236,43 @@ async def test_users_own_scripts_still_import_modules_from_workspace(real_sandbo
     await workspace.write_bytes(user_id=user, path="main.py", data=b"import util\nprint(util.hi())\n")
     result = await sandbox.execute(user_id=user, task_id=task, command="python main.py")
     assert result.exit_code == 0 and result.stdout.strip() == "привет"
+
+
+@docker
+async def test_powershell_7_runs_in_the_container(real_sandbox, ids):
+    sandbox, _ = real_sandbox
+    result = await sandbox.run_shell(user_id=ids["user_id"], task_id=ids["task_id"],
+        shell="powershell", command="$PSVersionTable.PSVersion.ToString(); $IsLinux")
+    assert result.exit_code == 0, result.stderr
+    version, linux = result.stdout.strip().splitlines()
+    assert int(version.split(".")[0]) >= 7
+    assert linux == "True"
+
+
+@docker
+async def test_powershell_writes_unicode_files_and_syncs_workspace(real_sandbox, ids):
+    sandbox, workspace = real_sandbox
+    user, task = ids["user_id"], ids["task_id"]
+    result = await sandbox.run_shell(user_id=user, task_id=task, shell="powershell",
+        command="New-Item -ItemType Directory -Path ps-demo -Force | Out-Null; "
+                "Set-Content -LiteralPath ps-demo/hello.txt -Value 'Привет из PowerShell' -Encoding utf8; "
+                "Get-Content -LiteralPath ps-demo/hello.txt")
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.strip() == "Привет из PowerShell"
+    assert (await workspace.read_text(user_id=user, path="ps-demo/hello.txt")).strip() == "Привет из PowerShell"
+    assert "ps-demo/hello.txt" in {file.path for file in await workspace.list_files(user_id=user)}
+    failure = await sandbox.run_shell(user_id=user, task_id=task, shell="powershell",
+        command="[Console]::Error.WriteLine('test-error'); exit 7")
+    assert failure.exit_code == 7 and "test-error" in failure.stderr
+
+
+@docker
+async def test_powershell_timeout_keeps_files_and_bash_still_works(real_sandbox, ids):
+    sandbox, workspace = real_sandbox
+    user, task = ids["user_id"], ids["task_id"]
+    await workspace.write_text(user_id=user, path="keep.txt", content="preserved")
+    result = await sandbox.run_shell(user_id=user, task_id=task, shell="powershell",
+        command="Start-Sleep -Seconds 30", timeout_seconds=1)
+    assert result.timed_out and result.exit_code == 124
+    bash = await sandbox.run_shell(user_id=user, task_id=task, command="cat keep.txt")
+    assert bash.exit_code == 0 and bash.stdout.strip() == "preserved"

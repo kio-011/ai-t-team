@@ -1,8 +1,9 @@
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class Credentials(BaseModel):
@@ -36,14 +37,14 @@ class ConversationPinInput(BaseModel):
 
 
 class MessageInput(BaseModel):
-    message: str = Field(min_length=1, max_length=32000)
+    message: str = Field(default="", max_length=32000)
+    file_ids: list[UUID] = Field(default_factory=list, max_length=8)
 
-    @field_validator("message")
-    @classmethod
-    def nonempty(cls, value):
-        if not value.strip():
+    @model_validator(mode="after")
+    def nonempty(self):
+        if not self.message.strip() and not self.file_ids:
             raise ValueError("Сообщение пустое")
-        return value
+        return self
 
 
 class PairInput(BaseModel):

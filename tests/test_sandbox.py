@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from runtime.errors import PathOutsideWorkspace, RuntimeFailure
+from runtime.errors import PathOutsideWorkspace, RuntimeFailure, ToolExecutionError
 from runtime.sandbox import DockerSandbox
 from runtime.schemas import ExecResult
 from runtime.workspace import WorkspaceManager
@@ -52,6 +52,39 @@ class _WritingSandbox(DockerSandbox):
             exit_code=0,
             duration_ms=1,
         )
+
+
+@pytest.mark.parametrize(("shell", "prefix"), [
+    ("bash", ["/bin/bash", "--noprofile", "--norc", "-c"]),
+    ("powershell", ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]),
+])
+async def test_shell_commands_are_passed_verbatim_to_selected_interpreter(session_factory, tmp_path, ids, shell, prefix):
+    workspace = WorkspaceManager(session_factory, tmp_path)
+    sandbox = _FakeSandbox(workspace, ExecResult(stdout="", stderr="", exit_code=0, duration_ms=1))
+    command = "Write-Output '$HOME'; exit 0"
+    await sandbox.run_shell(user_id=ids["user_id"], task_id=ids["task_id"], command=command, shell=shell)
+    assert sandbox.calls[0]["command"] == [*prefix, command]
+
+
+async def test_unknown_shell_is_rejected_before_container_access(sandbox, ids):
+    with pytest.raises(ToolExecutionError):
+        await sandbox.run_shell(user_id=ids["user_id"], task_id=ids["task_id"], command="hello", shell="unknown")
+
+
+async def test_rebuilt_sandbox_replaces_old_container_without_removing_workspace(sandbox, ids):
+    from unittest.mock import Mock
+
+    root = sandbox.workspace.user_root(ids["user_id"], create=True)
+    (root / "keep.txt").write_text("preserved", encoding="utf-8")
+    client = Mock()
+    client.images.get.return_value.id = "new-image"
+    old = client.containers.get.return_value
+    old.image.id = "old-image"
+    sandbox._client = client
+    await sandbox.ensure_container(ids["user_id"])
+    old.remove.assert_called_once_with(force=True)
+    client.containers.run.assert_called_once()
+    assert (root / "keep.txt").read_text(encoding="utf-8") == "preserved"
 
 
 async def test_execute_tool_parses_runner_json(tmp_path, session_factory, ids):
