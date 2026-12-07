@@ -157,11 +157,13 @@ async def real_sandbox(tmp_path, session_factory):
     except (DockerException, ImageNotFound):
         pytest.skip(f"image {IMAGE} is not available: docker build -f Dockerfile.sandbox -t {IMAGE} .")
     workspace = WorkspaceManager(session_factory, tmp_path / "workspaces")
+    # Как в развёртывании: пользователь песочницы совпадает с владельцем папок на хосте.
     sandbox = DockerSandbox(
         workspace,
         image=IMAGE,
         runner_command=MemorySettings(_env_file=None).sandbox_runner_command,
         default_timeout_seconds=20,
+        user=f"{os.getuid()}:{os.getgid()}",
     )
     yield sandbox, workspace
     await sandbox.cleanup_all()
@@ -179,7 +181,7 @@ async def test_container_is_unprivileged_with_read_only_root(real_sandbox, ids):
         "touch /opt/nemo/x 2>&1 || echo pkg-readonly; python -P -c 'import nemo_tools.runner; print(1)'",
     )
     lines = result.stdout.split()
-    assert lines[0] == "10001"
+    assert lines[0] == str(os.getuid()) and lines[0] != "0"
     assert "etc-readonly" in lines and "pkg-readonly" in lines and lines[-1] == "1"
 
 

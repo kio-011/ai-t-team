@@ -369,3 +369,27 @@ async def test_compaction_resets_nested_state_and_cache(runtime, workspace, sand
     again = await run_tool(executor, "read_file", {"path": "a/x.txt"})
     assert "правила a" in again["data"]["extra_instructions"]
     assert sandbox.calls[-2]["tool"] == "reset_instructions"
+
+
+async def test_run_shell_is_checked_before_it_starts(runtime, sandbox):
+    executor, _ = make_executor(runtime)
+    await run_tool(executor, "run_shell", {"command": "ls"})
+    assert sandbox.checks == [{"user_id": USER, "action": "shell"}]
+
+
+async def test_run_shell_is_refused_when_the_workspace_is_full(runtime, sandbox):
+    from runtime.schemas import OperationCheck
+
+    sandbox.check_result = OperationCheck(
+        allowed=False, error_code="quota_exceeded", message="Квота workspace уже заполнена"
+    )
+    executor, _ = make_executor(runtime)
+    reply = await run_tool(executor, "run_shell", {"command": "echo hi"})
+    assert reply["error"] == {"code": "quota_exceeded", "message": "Квота workspace уже заполнена"}
+    assert sandbox.shell_calls == []  # команда не запускалась
+
+
+async def test_file_tools_do_not_use_the_shell_precheck(runtime, sandbox):
+    executor, _ = make_executor(runtime)
+    await run_tool(executor, "list_dir", {})
+    assert sandbox.checks == []

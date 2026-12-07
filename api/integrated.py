@@ -86,6 +86,8 @@ class IntegratedGateway:
         self.worker_id = str(uuid4())
         self.running = {}
         self.worker = None
+        self.janitor = None
+        self.janitor_interval = 300.0
         self.stop = asyncio.Event()
 
     async def start(self):
@@ -103,10 +105,24 @@ class IntegratedGateway:
             await register_github_tools(self.github, self.registry)
         if await self.runtime.sandbox.health():
             register_sandbox_tools(self.registry, self.runtime, loader=self.instructions)
+            self.janitor = asyncio.create_task(self._janitor(), name="nemo-sandbox-janitor")
         else:
             self.instructions.enabled = False
             log.warning("Песочница недоступна: файловые инструменты и shell отключены")
         self.worker = asyncio.create_task(self._worker(), name="nemo-worker")
+
+    async def _janitor(self):
+        """Останавливает контейнеры, в которых давно нет работы (иначе они копятся)."""
+        while not self.stop.is_set():
+            await asyncio.sleep(self.janitor_interval)
+            try:
+                removed = await self.runtime.cleanup_idle_sandboxes()
+                if removed:
+                    log.info("Удалено простаивающих песочниц: %s", removed)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.error("Очистка песочниц не удалась: %s", type(exc).__name__)
 
     async def _remember(self, arguments, context):
         context.check_cancelled()
@@ -116,10 +132,11 @@ class IntegratedGateway:
 
     async def close(self):
         self.stop.set()
-        if self.worker:
-            self.worker.cancel()
-            with suppress(asyncio.CancelledError):
-                await self.worker
+        for background in (self.janitor, self.worker):
+            if background:
+                background.cancel()
+                with suppress(asyncio.CancelledError):
+                    await background
         for _, signal in self.running.values():
             signal.set()
         jobs = [job for job, _ in self.running.values()]

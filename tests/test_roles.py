@@ -318,3 +318,57 @@ def test_compose_worker_and_web_wait_for_migrations():
     services = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
     for name in ("web", "worker"):
         assert services[name]["depends_on"]["memory-migrate"]["condition"] == "service_completed_successfully"
+
+
+async def test_worker_periodically_removes_idle_sandboxes(tmp_path):
+    calls = []
+    sandbox = FakeSandbox(tmp_path / "workspaces")
+    agent, engine = make_gateway(tmp_path, "worker", sandbox=sandbox)
+
+    async def cleanup(max_idle_seconds=None):
+        calls.append(max_idle_seconds)
+        return 1
+
+    agent.runtime.cleanup_idle_sandboxes = cleanup
+    agent.janitor_interval = 0.05
+    await agent.start()
+    try:
+        deadline = time.monotonic() + 3
+        while len(calls) < 2 and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        assert len(calls) >= 2
+    finally:
+        await agent.close()
+        engine.dispose()
+    assert agent.janitor.done()
+
+
+async def test_janitor_survives_cleanup_errors_and_is_off_for_web_and_without_docker(tmp_path):
+    attempts = []
+    agent, engine = make_gateway(tmp_path, "worker", sandbox=FakeSandbox(tmp_path / "workspaces"))
+
+    async def broken(max_idle_seconds=None):
+        attempts.append(1)
+        raise RuntimeError("docker упал")
+
+    agent.runtime.cleanup_idle_sandboxes = broken
+    agent.janitor_interval = 0.05
+    await agent.start()
+    await asyncio.sleep(0.4)
+    assert len(attempts) >= 2 and not agent.janitor.done()
+    await agent.close()
+    engine.dispose()
+
+    web, web_engine = make_gateway(tmp_path, "web")
+    await web.start()
+    assert web.janitor is None
+    await web.close()
+    web_engine.dispose()
+
+    nodocker, nd_engine = make_gateway(
+        tmp_path, "worker", sandbox=FakeSandbox(tmp_path / "workspaces", healthy=False)
+    )
+    await nodocker.start()
+    assert nodocker.janitor is None
+    await nodocker.close()
+    nd_engine.dispose()

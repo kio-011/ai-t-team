@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from nemo_tools import runner
-from runtime.schemas import ExecResult
+from runtime.schemas import ExecResult, OperationCheck
 from runtime.schemas import ToolResult as RuntimeToolResult
 
 
@@ -18,6 +18,8 @@ class FakeSandbox:
         self.shell_calls: list[dict[str, Any]] = []
         self.shell_result = ExecResult(stdout="", stderr="", exit_code=0, duration_ms=5)
         self.raises: BaseException | None = None
+        self.checks: list[dict[str, Any]] = []
+        self.check_result = OperationCheck(allowed=True)
 
     async def health(self) -> bool:
         return self.healthy
@@ -64,6 +66,10 @@ class FakeSandbox:
             metadata=dict(result.metadata),
         )
 
+    async def check_operation(self, *, user_id: str, action: str, **kwargs: Any):
+        self.checks.append({"user_id": user_id, "action": action, **kwargs})
+        return self.check_result
+
     async def run_shell(self, *, user_id: str, task_id: str, command: str, **kwargs: Any):
         self.shell_calls.append(
             {"user_id": user_id, "task_id": task_id, "command": command, **kwargs}
@@ -93,3 +99,6 @@ class FakeRuntime:
 
     async def run_shell(self, **kwargs: Any):
         return await self.sandbox.run_shell(**kwargs)
+
+    async def check_operation(self, **kwargs: Any):
+        return await self.sandbox.check_operation(**kwargs)

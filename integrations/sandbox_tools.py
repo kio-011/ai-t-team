@@ -221,6 +221,11 @@ def _make_handler(
         context.check_cancelled()
         try:
             if name == SHELL_TOOL:
+                # `run_shell` не идёт через runner, поэтому проверку «можно ли вообще
+                # запускать» (папка не заполнена) участника 3 делаем здесь, до команды.
+                check = await runtime.check_operation(user_id=context.user_id, action="shell")
+                if not check.allowed:
+                    return _failure(check.error_code or "quota_exceeded", check.message or "Запуск запрещён")
                 timeout = arguments.get("timeout")
                 result = await runtime.run_shell(
                     user_id=context.user_id,
