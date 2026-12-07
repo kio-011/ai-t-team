@@ -1,35 +1,56 @@
 import asyncio
 import base64
-from collections import defaultdict, deque
-from contextlib import asynccontextmanager, suppress
-from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
 import logging
 import re
-from pathlib import Path
 import secrets
 import time
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
+from pathlib import Path
 from urllib.parse import urlencode
 from uuid import UUID
 
-from cryptography.fernet import Fernet
-from fastapi import FastAPI, Request, Response, UploadFile, Depends, Query
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse, FileResponse
-from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select, delete
-from sqlalchemy.exc import IntegrityError
 import httpx
+from cryptography.fernet import Fernet
+from fastapi import Depends, FastAPI, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 
 from .config import Settings
-from .db import Base, User, Session, PairCode, OAuthState, Connection, Reminder, Notification, database, now, uid
-from .security import digest, password_hash, password_valid, fail
-from .schemas import Credentials, ConversationInput, ConversationRenameInput, ConversationPinInput, MessageInput, PairInput, TimezoneInput, ReminderInput
-from .gateway import RemoteGateway, LocalGateway
-from .reminders import scheduler
+from .db import (
+    Base,
+    Connection,
+    Notification,
+    OAuthState,
+    PairCode,
+    Reminder,
+    Session,
+    User,
+    database,
+    now,
+    uid,
+)
+from .gateway import LocalGateway, RemoteGateway
 from .limits import BodyLimitMiddleware, BodyTooLarge
+from .reminders import scheduler
+from .schemas import (
+    ConversationInput,
+    ConversationPinInput,
+    ConversationRenameInput,
+    Credentials,
+    MessageInput,
+    PairInput,
+    ReminderInput,
+    TimezoneInput,
+)
+from .security import digest, fail, password_hash, password_valid
 
 STATIC = Path(__file__).parent / "static"
 PREFIX = "/api/v1"
@@ -39,25 +60,37 @@ GOOGLE_SCOPE = "https://www.googleapis.com/auth/calendar.events"
 
 def create_app(settings: Settings | None = None, gateway=None):
     settings = settings or Settings.from_env()
-    if not settings.dev_mode and (not settings.gateway_url or not settings.gateway_key):
+    if not settings.dev_mode and settings.backend != "integrated" and (not settings.gateway_url or not settings.gateway_key):
         raise RuntimeError("Set NEMO_GATEWAY_URL and NEMO_GATEWAY_KEY, or enable NEMO_DEV_MODE=true locally")
     if settings.database_url.startswith("sqlite:///var/"):
         Path("var").mkdir(exist_ok=True)
     engine, sessions = database(settings.database_url)
     if settings.dev_mode:
         Base.metadata.create_all(engine)
-    gateway = gateway or (RemoteGateway(settings.gateway_url, settings.gateway_key)
-                          if settings.gateway_url else LocalGateway(sessions, "var/files"))
+    if gateway is None:
+        if settings.gateway_url:
+            gateway = RemoteGateway(settings.gateway_url, settings.gateway_key)
+        elif settings.backend == "integrated":
+            from .integrated import IntegratedGateway
+            gateway = IntegratedGateway(settings, sessions)
+        else:
+            gateway = LocalGateway(sessions, "var/files")
 
     @asynccontextmanager
     async def lifespan(app):
-        job = asyncio.create_task(scheduler(sessions))
-        yield
-        job.cancel()
-        with suppress(asyncio.CancelledError):
-            await job
-        await gateway.close()
-        engine.dispose()
+        job = None
+        try:
+            if hasattr(gateway, "start"):
+                await gateway.start()
+            job = asyncio.create_task(scheduler(sessions))
+            yield
+        finally:
+            if job:
+                job.cancel()
+                with suppress(asyncio.CancelledError):
+                    await job
+            await gateway.close()
+            engine.dispose()
 
     app = FastAPI(title="nemo", version="0.1.0", lifespan=lifespan)
     app.state.sessions, app.state.settings, app.state.gateway = sessions, settings, gateway
@@ -111,7 +144,7 @@ def create_app(settings: Settings | None = None, gateway=None):
             response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; style-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; img-src 'self' data: https://fastapi.tiangolo.com; connect-src 'self'; frame-ancestors 'none'"
         if request.url.path.startswith((PREFIX, "/internal")):
             response.headers["Cache-Control"] = "no-store"
-        logger.info(json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(), "service": "nemo-api",
+        logger.info(json.dumps({"timestamp": datetime.now(UTC).isoformat(), "service": "nemo-api",
             "level": "INFO", "request_id": request.state.request_id, "method": request.method,
             "trace_id": request.state.traceparent.split("-")[1],
             "user_id": getattr(request.state, "user_id", None),
@@ -170,7 +203,8 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get(PREFIX + "/health")
     async def health():
-        return {"status": "ok", "name": "nemo", "execution": "remote" if settings.gateway_url else "local-without-worker"}
+        return {"status": "ok", "name": "nemo", "execution": getattr(gateway, "execution",
+            "remote" if settings.gateway_url else "local-without-worker")}
 
     @app.post(PREFIX + "/auth/register", status_code=201)
     def register(payload: Credentials, request: Request, response: Response):
@@ -301,7 +335,7 @@ def create_app(settings: Settings | None = None, gateway=None):
         return await forward(request, user, "POST", "/files", upload=(name, content))
 
     def reminder_data(record):
-        return {"id": record.id, "text": record.text, "due_at": datetime.fromtimestamp(record.due_at, timezone.utc).isoformat(),
+        return {"id": record.id, "text": record.text, "due_at": datetime.fromtimestamp(record.due_at, UTC).isoformat(),
                 "timezone": record.timezone, "recurrence": record.recurrence, "status": record.status}
 
     @app.get(PREFIX + "/reminders")
@@ -516,6 +550,41 @@ def create_app(settings: Settings | None = None, gateway=None):
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html")
+
+    if getattr(gateway, "execution", "") == "integrated":
+        from fastapi import HTTPException
+        from pydantic import ValidationError
+
+        from agent_core.contracts import ErrorInfo, ToolDefinition, ToolResult
+        from integrations.participant4_tools import TOOLS
+
+        def tool_handler(name):
+            async def execute(arguments, context):
+                context.check_cancelled()
+                with sessions() as db:
+                    user = db.get(User, context.user_id)
+                if user is None:
+                    return ToolResult(error=ErrorInfo("not_found", "Пользователь не найден"))
+                try:
+                    if name == "reminders_create":
+                        data = add_reminder(ReminderInput.model_validate(arguments), user)
+                    elif name == "reminders_list":
+                        data = reminders(user)
+                    elif name == "reminders_cancel":
+                        data = cancel_reminder(UUID(arguments["reminder_id"]), user)
+                    else:
+                        data = await external_calendar(user)
+                    return ToolResult(data=data)
+                except HTTPException as exc:
+                    detail = exc.detail
+                    return ToolResult(error=ErrorInfo(detail["code"], detail["message"]))
+                except (ValidationError, ValueError):
+                    return ToolResult(error=ErrorInfo("invalid_args", "Проверьте параметры инструмента"))
+            return execute
+
+        for tool in TOOLS:
+            gateway.registry.register(ToolDefinition(tool["name"], tool["description"],
+                tool["parameters"], tool_handler(tool["name"])))
 
     app.mount("/assets", StaticFiles(directory=STATIC), name="assets")
     return app

@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -58,7 +59,7 @@ class TimezoneInput(BaseModel):
         try:
             ZoneInfo(value)
         except (ZoneInfoNotFoundError, ValueError):
-            raise ValueError("Неизвестный часовой пояс IANA")
+            raise ValueError("Неизвестный часовой пояс IANA") from None
         return value
 
 

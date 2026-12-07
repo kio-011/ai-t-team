@@ -1,7 +1,7 @@
 import asyncio
-from datetime import datetime, timedelta, timezone
 import json
-from urllib.parse import urlparse, parse_qs
+from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
@@ -10,11 +10,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from api.config import Settings
-from api.db import Reminder, Notification, Connection, OAuthState, Session, now
+from api.db import Connection, Reminder, Session, now
 from api.gateway import RemoteGateway
 from api.main import create_app
 from api.reminders import deliver_due
-from api.security import digest
 
 HEADERS = {"X-Nemo-Client": "1"}
 PASSWORD = "a-valid-password-123"
@@ -87,7 +86,7 @@ def test_ownership_for_history_tasks_files_reminders(client, app):
     cid = conversation(client)
     task = client.post(f"/api/v1/conversations/{cid}/messages", json={"message": "Привет"}).json()["task_id"]
     client.post("/api/v1/files", files={"file": ("AGENTS.md", b"user A instructions")})
-    due = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    due = (datetime.now(UTC) + timedelta(days=1)).isoformat()
     rid = client.post("/api/v1/reminders", json={"text": "Секрет", "due_at": due, "timezone": "Europe/Moscow"}).json()["id"]
     client.post("/api/v1/auth/logout")
     register(client, "bob")
@@ -125,9 +124,10 @@ def test_reminders_survive_scheduler_restart_and_deliver_once(client, app):
 def test_recurring_reminder_keeps_local_time_across_dst(client, app):
     user = register(client)
     from zoneinfo import ZoneInfo
+
     # Force now to the spring DST transition for deterministic calendar arithmetic.
     import api.reminders as module
-    fixed = datetime(2026, 3, 29, 8, 30, tzinfo=timezone.utc)
+    fixed = datetime(2026, 3, 29, 8, 30, tzinfo=UTC)
     original = module.now
     module.now = lambda: int(fixed.timestamp())
     try:
@@ -210,7 +210,7 @@ def test_static_and_brand(client):
 def test_internal_reminder_tools_cannot_use_browser_session(client, app):
     user = register(client)
     path = f"/internal/v1/users/{user['id']}/reminders"
-    payload = {"text": "Через агента", "due_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(), "timezone": "Europe/Moscow"}
+    payload = {"text": "Через агента", "due_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(), "timezone": "Europe/Moscow"}
     assert client.post(path, json=payload).status_code == 401
     result = client.post(path, headers={"Authorization": "Bearer internal-service-key"}, json=payload)
     assert result.status_code == 201

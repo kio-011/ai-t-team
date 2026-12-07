@@ -3,11 +3,14 @@ import argparse
 import getpass
 import json
 import os
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 from uuid import UUID
+
 import httpx
+
+from interfaces.chat import interactive_chat
 
 
 def config_path():
@@ -55,8 +58,25 @@ def main(argv=None):
     upload.add_argument("path", type=Path)
     sub.add_parser("reminders", help="Показать напоминания")
     sub.add_parser("notifications", help="Показать уведомления")
+    chat = sub.add_parser("chat", help="Общаться с Nemo: выбрать чат и писать без ID")
+    chat.add_argument("conversation_id", nargs="?", type=UUID)
+    chat.add_argument("--new", action="store_true", help="Начать новый чат")
+    serve = sub.add_parser("serve", help="Запустить сайт и backend на этом компьютере")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--backend", choices=("integrated", "local"))
     args = parser.parse_args(argv)
     try:
+        if args.command == "serve":
+            import uvicorn
+            from dotenv import load_dotenv
+            load_dotenv()
+            os.environ.setdefault("NEMO_DEV_MODE", "true")
+            os.environ.setdefault("NEMO_SECURE_COOKIE", "false")
+            os.environ.setdefault("NEMO_PUBLIC_URL", f"http://127.0.0.1:{args.port}")
+            if args.backend:
+                os.environ["NEMO_BACKEND"] = args.backend
+            uvicorn.run("api.main:create_app", factory=True, host="127.0.0.1", port=args.port, access_log=False)
+            return 0
         config = read_config()
         server = (args.url or config.get("url") or "http://127.0.0.1:8000").rstrip("/")
         if not server.startswith(("http://127.0.0.1:", "http://localhost:", "https://")):
@@ -86,6 +106,10 @@ def main(argv=None):
                 return 0
             if "Authorization" not in headers:
                 raise ValueError("Сначала выполните nemo login для этого сервера")
+            if args.command == "chat":
+                if args.new and args.conversation_id:
+                    raise ValueError("Выберите либо ID существующего чата, либо --new")
+                return interactive_chat(call, conversation_id=args.conversation_id, new=args.new)
             if args.command == "conversations":
                 result = call("GET", "conversations")
             elif args.command == "new":

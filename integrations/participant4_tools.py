@@ -5,6 +5,7 @@ No LLM client or agent loop is implemented here.
 """
 import json
 from uuid import UUID
+
 import httpx
 
 TOOLS = [

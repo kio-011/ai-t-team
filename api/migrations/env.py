@@ -1,11 +1,18 @@
 import os
+
 from alembic import context
+from dotenv import load_dotenv
 from sqlalchemy import create_engine
+
+import api.shared  # noqa: F401 - register shared tables for Alembic
+import storage.models  # noqa: F401 - register memory/runtime tables
 from api.db import Base
+from storage.base import Base as SharedBase
 
 config = context.config
+load_dotenv()
 url = os.getenv("DATABASE_URL", config.get_main_option("sqlalchemy.url"))
-metadata = Base.metadata
+metadata = [Base.metadata, SharedBase.metadata]
 
 
 def include_object(obj, name, type_, reflected, compare_to):

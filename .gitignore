@@ -6,3 +6,21 @@ __pycache__/
 var/
 *.egg-info/
 *.pyc
+
+*.py[cod]
+.ruff_cache/
+.mypy_cache/
+.env.*
+!.env.example
+build/
+dist/
+backups/
+data/
+reports/
+htmlcov/
+.coverage
+*.log
+*.sql.gz
+docker-compose.override.yml
+# Посторонние документы, не относящиеся к репозиторию
+ЛР3_Дерево_решений/

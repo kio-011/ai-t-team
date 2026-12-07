@@ -1,5 +1,5 @@
-from dataclasses import dataclass
 import os
+from dataclasses import dataclass
 
 
 @dataclass
@@ -16,9 +16,16 @@ class Settings:
     encryption_key: str = ""
     internal_key: str = ""
     external_calendar_url: str = ""
+    backend: str = "local"
+    llm_url: str = "http://127.0.0.1:4000/v1"
+    llm_model: str = "qwen2.5:7b-instruct"
+    llm_key: str = ""
+    embedding_model: str = ""
 
     @classmethod
     def from_env(cls):
+        from dotenv import load_dotenv
+        load_dotenv()
         return cls(
             database_url=os.getenv("DATABASE_URL", cls.database_url),
             gateway_url=os.getenv("NEMO_GATEWAY_URL", "").rstrip("/"),
@@ -31,4 +38,9 @@ class Settings:
             encryption_key=os.getenv("NEMO_ENCRYPTION_KEY", ""),
             internal_key=os.getenv("NEMO_INTERNAL_KEY", ""),
             external_calendar_url=os.getenv("EXTERNAL_CALENDAR_URL", ""),
+            backend=os.getenv("NEMO_BACKEND", "integrated"),
+            llm_url=os.getenv("LITELLM_BASE_URL", os.getenv("NEMO_LITELLM_BASE_URL", cls.llm_url)).rstrip("/"),
+            llm_model=os.getenv("LITELLM_CHAT_MODEL", os.getenv("NEMO_LLM_MODEL", cls.llm_model)),
+            llm_key=os.getenv("LITELLM_API_KEY", os.getenv("NEMO_LITELLM_API_KEY", "")),
+            embedding_model=os.getenv("LITELLM_EMBEDDING_MODEL", os.getenv("NEMO_EMBEDDING_MODEL", "")),
         )

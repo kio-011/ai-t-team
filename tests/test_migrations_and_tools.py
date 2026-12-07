@@ -3,9 +3,9 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 from alembic import command
 from alembic.config import Config
-import httpx
 from sqlalchemy import create_engine, inspect
 
 from integrations.participant4_tools import Participant4Tools
@@ -21,6 +21,7 @@ def test_production_migration_roundtrip(tmp_path, monkeypatch):
     engine = create_engine(url)
     tables = inspect(engine).get_table_names()
     assert "interface_users" in tables and "interface_reminders" in tables
+    assert {"users", "conversations", "tasks", "messages", "memories", "spend_logs", "workspace_files", "user_leases"} <= set(tables)
     assert "interface_dev_records" not in tables
     command.downgrade(config, "base")
     assert "interface_users" not in inspect(engine).get_table_names()

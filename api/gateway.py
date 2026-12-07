@@ -2,9 +2,11 @@
 import json
 from pathlib import Path
 from uuid import UUID
+
 import httpx
 from sqlalchemy import select
-from .db import DevRecord, uid, now
+
+from .db import DevRecord, now, uid
 from .security import fail
 
 

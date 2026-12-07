@@ -7,7 +7,12 @@ COPY pyproject.toml alembic.ini ./
 COPY api ./api
 COPY interfaces ./interfaces
 COPY integrations ./integrations
-RUN pip install --no-cache-dir --no-deps . && useradd --uid 10001 --create-home nemo && mkdir -p /app/var && chown nemo:nemo /app/var
+COPY agent_core ./agent_core
+COPY memory ./memory
+COPY storage ./storage
+COPY runtime ./runtime
+COPY observability ./observability
+RUN pip install --no-cache-dir --no-deps . && useradd --uid 10001 --create-home nemo && mkdir -p /app/var /app/data/workspaces && chown -R nemo:nemo /app/var /app/data
 USER nemo
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health',timeout=3)"

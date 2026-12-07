@@ -3,8 +3,10 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+
 from sqlalchemy import select, update
-from .db import Reminder, Notification, now
+
+from .db import Notification, Reminder, now
 
 
 def deliver_due(sessions):
