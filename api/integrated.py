@@ -89,9 +89,15 @@ class IntegratedGateway:
         self.stop = asyncio.Event()
 
     async def start(self):
+        role = self.settings.role
         if self.settings.dev_mode:
             await self.db.create_all()
-        await self.import_legacy()
+        if role != "worker":
+            await self.import_legacy()
+        if role == "web":
+            # Веб-часть только пишет задачи в БД и читает результаты: Docker, агента и
+            # очередь запускает worker (отдельный контейнер с доступом к Docker).
+            return
         if os.getenv("GITHUB_MCP_TOKEN", "").strip():
             self.github = github_mcp_client(self.http)
             await register_github_tools(self.github, self.registry)

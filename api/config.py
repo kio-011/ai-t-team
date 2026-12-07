@@ -1,6 +1,8 @@
 import os
 from dataclasses import dataclass
 
+ROLES = ("all", "web", "worker")
+
 
 @dataclass
 class Settings:
@@ -21,6 +23,13 @@ class Settings:
     llm_model: str = "qwen2.5:7b-instruct"
     llm_key: str = ""
     embedding_model: str = ""
+    # all: сайт и worker в одном процессе (локальная разработка и тесты);
+    # web: только HTTP, без Docker; worker: только очередь и агент, с Docker.
+    role: str = "all"
+
+    def __post_init__(self):
+        if self.role not in ROLES:
+            raise ValueError("NEMO_ROLE должен быть одним из: " + ", ".join(ROLES))
 
     @classmethod
     def from_env(cls):
@@ -43,4 +52,5 @@ class Settings:
             llm_model=os.getenv("LITELLM_CHAT_MODEL", os.getenv("NEMO_LLM_MODEL", cls.llm_model)),
             llm_key=os.getenv("LITELLM_API_KEY", os.getenv("NEMO_LITELLM_API_KEY", "")),
             embedding_model=os.getenv("LITELLM_EMBEDDING_MODEL", os.getenv("NEMO_EMBEDDING_MODEL", "")),
+            role=os.getenv("NEMO_ROLE", "all").strip().lower() or "all",
         )

@@ -1,7 +1,7 @@
 # Развёртывание nemo на сервере
 
 > После интеграции с участниками 1 и 4 общий запуск описан в [README](../README.md).
-> `docker compose up -d --build` поднимает и `app`, и единый `memory-migrate`.
+> `docker compose up -d --build` поднимает `web` (сайт и API, без доступа к Docker), `worker` (очередь, агент и песочница, единственный сервис с `docker.sock`) и единый `memory-migrate`.
 > Выполняйте миграции из корня; `storage.dev_bootstrap` для общей базы не нужен.
 > Для Python-приложения основная переменная — `DATABASE_URL` (sync psycopg URL),
 > а в compose обе версии URL выставляются автоматически.

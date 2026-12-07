@@ -111,7 +111,7 @@ docker compose up -d postgres litellm
 
 Затем перезапустите `nemo serve` (сначала `Ctrl+C` в его терминале). Если весь
 backend запущен в Docker, примените настройки через
-`docker compose up -d --build app`. Для нового сообщения будет использована
+`docker compose up -d --build web worker`. Для нового сообщения будет использована
 выбранная облачная модель; история чатов в прежней базе сохраняется.
 Ollama в этом режиме не требуется. Если она уже была запущена, её можно остановить:
 `docker compose --profile local stop ollama`.
@@ -176,7 +176,7 @@ Async-драйвер для модулей участника 3 выбирает
 `NEMO_DEV_MODE=false` требует заранее применённых миграций.
 
 Полный локальный Docker-стек: `docker compose --profile local up -d --build`.
-Сервис `memory-migrate` применяет общие миграции до старта `app`. Этот вариант
+Сервис `memory-migrate` применяет общие миграции до старта `web` и `worker`. Этот вариант
 использует PostgreSQL и отдельные Docker volumes; локальные SQLite-чаты туда
 автоматически не переносятся. Для публичного размещения нужны HTTPS и
 `NEMO_SECURE_COOKIE=true`; compose публикует API только на loopback.

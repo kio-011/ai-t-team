@@ -10,6 +10,36 @@ x-env-file: &env-file
   - path: .env
     required: false
 
+x-nemo-app: &nemo-app
+  build:
+    context: .
+    dockerfile: Dockerfile.interface
+  env_file: *env-file
+  environment: &nemo-app-env
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nemo}:${POSTGRES_PASSWORD:-nemo}@postgres:5432/${POSTGRES_DB:-nemo}
+    NEMO_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-nemo}:${POSTGRES_PASSWORD:-nemo}@postgres:5432/${POSTGRES_DB:-nemo}
+    NEMO_BACKEND: integrated
+    NEMO_DEV_MODE: "false"
+    NEMO_SECURE_COOKIE: "false"
+    NEMO_PUBLIC_URL: http://127.0.0.1:8000
+    NEMO_GATEWAY_URL: ""
+    LITELLM_BASE_URL: http://litellm:4000/v1
+    LITELLM_API_KEY: ${LITELLM_MASTER_KEY:-sk-nemo-dev}
+    # Один и тот же путь на хосте и в контейнерах: Docker подключает папку в песочницу
+    # по пути хоста, поэтому путь внутри контейнера должен совпадать с ним.
+    NEMO_WORKSPACE_ROOT: ${NEMO_WORKSPACES_PATH:-/srv/nemo/workspaces}
+    # Владелец папок на хосте и пользователь песочницы: один uid:gid (в образе приложения 10001).
+    NEMO_SANDBOX_USER: ${NEMO_SANDBOX_USER:-10001:10001}
+  volumes:
+    - ${NEMO_WORKSPACES_PATH:-/srv/nemo/workspaces}:${NEMO_WORKSPACES_PATH:-/srv/nemo/workspaces}
+  depends_on:
+    memory-migrate:
+      condition: service_completed_successfully
+    litellm:
+      condition: service_healthy
+  restart: unless-stopped
+  logging: *default-logging
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -93,33 +123,35 @@ services:
     restart: "no"
     logging: *default-logging
 
-  app:
-    build:
-      context: .
-      dockerfile: Dockerfile.interface
-    env_file: *env-file
+  # Веб-часть: HTTP и запись задач в БД. Без доступа к Docker и без портов к нему.
+  web:
+    <<: *nemo-app
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-nemo}:${POSTGRES_PASSWORD:-nemo}@postgres:5432/${POSTGRES_DB:-nemo}
-      NEMO_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-nemo}:${POSTGRES_PASSWORD:-nemo}@postgres:5432/${POSTGRES_DB:-nemo}
-      NEMO_BACKEND: integrated
-      NEMO_DEV_MODE: "false"
-      NEMO_SECURE_COOKIE: "false"
-      NEMO_PUBLIC_URL: http://127.0.0.1:8000
-      NEMO_GATEWAY_URL: ""
-      LITELLM_BASE_URL: http://litellm:4000/v1
-      LITELLM_API_KEY: ${LITELLM_MASTER_KEY:-sk-nemo-dev}
-      NEMO_WORKSPACE_ROOT: /app/data/workspaces
+      <<: *nemo-app-env
+      NEMO_ROLE: web
     ports:
       - "127.0.0.1:8000:8000"
+
+  # Worker: очередь, агент и песочница. Единственный сервис с docker.sock;
+  # входящих портов нет, данные пользователя приходят только через БД.
+  worker:
+    <<: *nemo-app
+    command: ["python", "-m", "api.worker"]
+    environment:
+      <<: *nemo-app-env
+      NEMO_ROLE: worker
     volumes:
-      - workspaces:/app/data/workspaces
-    depends_on:
-      memory-migrate:
-        condition: service_completed_successfully
-      litellm:
-        condition: service_healthy
-    restart: unless-stopped
-    logging: *default-logging
+      - ${NEMO_WORKSPACES_PATH:-/srv/nemo/workspaces}:${NEMO_WORKSPACES_PATH:-/srv/nemo/workspaces}
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "${DOCKER_GID:-999}"
+    healthcheck:
+      test: ["CMD", "python", "-m", "api.worker", "--check"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: 20s
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.111.0
@@ -185,7 +217,6 @@ services:
     logging: *default-logging
 
 volumes:
-  workspaces:
   pgdata:
   ollama:
   prometheus:
