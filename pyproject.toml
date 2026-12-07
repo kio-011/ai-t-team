@@ -24,7 +24,7 @@ otel = ["opentelemetry-api>=1.25,<2", "opentelemetry-sdk>=1.25,<2", "opentelemet
 nemo = "interfaces.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["api*", "interfaces*", "integrations*", "agent_core*", "memory*", "storage*", "runtime*", "observability*"]
+include = ["api*", "interfaces*", "integrations*", "agent_core*", "memory*", "storage*", "runtime*", "observability*", "nemo_tools*"]
 
 [tool.setuptools.package-data]
 api = ["static/*"]
