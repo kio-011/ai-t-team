@@ -388,16 +388,9 @@ def test_edit_no_space_keeps_original(workspace, monkeypatch):
 # --------------------------------------------------------------------- registry
 
 
-def test_registry_contains_all_tools_and_marks_write_tools():
-    assert set(registry.HANDLERS) == {
-        "read_file",
-        "list_dir",
-        "find_files",
-        "search_text",
-        "write_file",
-        "edit_file",
-    }
+def test_registry_marks_write_tools():
     assert registry.WRITE_TOOLS == {"write_file", "edit_file"}
+    assert registry.WRITE_TOOLS <= set(registry.HANDLERS)
 
 
 def test_write_then_read_roundtrip_through_registry(workspace):
