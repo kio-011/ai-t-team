@@ -283,6 +283,144 @@ async function openConversation(id) {
   state.conversation = id; state.tasks = []; renderTasks(); renderConversations();
   await showView("chat", "conversation"); await loadMessages(id);
 }
+// ---------------------------------------------------------------------------------------------
+// Markdown: безопасный рендер ответа ассистента без innerHTML. Весь текст идёт через textContent,
+// сырой HTML не исполняется. Ссылки только http(s) и mailto.
+const INLINE_MARKUP = /(`+)([\s\S]*?[^`])\1(?!`)|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)|\*\*([^\s*][\s\S]*?[^\s*]|[^\s*])\*\*|(?<![\w*])\*([^\s*][^*\n]*?)\*(?![\w*])|(?<![\w])_([^\s_][^_\n]*?)_(?![\w])|~~([^~\n]+)~~|(https?:\/\/[^\s<>]*[^\s<>.,;:!?)"'«»])/g;
+function inlineMarkdown(text, parent, allowLinks = true) {
+  let last = 0;
+  const add = value => { if (value) parent.append(document.createTextNode(value)); };
+  for (const match of text.matchAll(INLINE_MARKUP)) {  // matchAll копирует регулярное выражение: вложенные вызовы не мешают
+    add(text.slice(last, match.index)); last = match.index + match[0].length;
+    if (match[2] !== undefined) parent.append(element("code", match[2].replace(/^ (.*) $/, "$1")));
+    else if (match[3] !== undefined && allowLinks) { const link = element("a"); link.href = match[4]; link.target = "_blank"; link.rel = "noopener noreferrer"; inlineMarkdown(match[3], link, false); parent.append(link); }
+    else if (match[3] !== undefined) add(match[0]);
+    else if (match[5] !== undefined) { const strong = element("strong"); inlineMarkdown(match[5], strong, allowLinks); parent.append(strong); }
+    else if (match[6] !== undefined || match[7] !== undefined) { const em = element("em"); inlineMarkdown(match[6] ?? match[7], em, allowLinks); parent.append(em); }
+    else if (match[8] !== undefined) { const del = element("del"); inlineMarkdown(match[8], del, allowLinks); parent.append(del); }
+    else if (allowLinks) { const link = element("a", match[9]); link.href = match[9]; link.target = "_blank"; link.rel = "noopener noreferrer"; parent.append(link); }
+    else add(match[0]);
+  }
+  add(text.slice(last));
+}
+function inlineLines(text, parent) { text.split("\n").forEach((line, index) => { if (index) parent.append(element("br")); inlineMarkdown(line, parent); }); }
+const LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const TABLE_SEPARATOR = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const tableCells = line => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(cell => cell.trim());
+function markdownList(lines, start, root) {
+  const items = []; let i = start;
+  while (i < lines.length) {
+    const match = LIST_ITEM.exec(lines[i]);
+    if (match) { items.push({ indent: match[1].replace(/\t/g, "    ").length, ordered: /\d/.test(match[2][0]), text: match[3] }); i++; }
+    else if (items.length && lines[i].trim() && /^\s{2,}/.test(lines[i])) { items.at(-1).text += "\n" + lines[i].trim(); i++; }
+    else if (items.length && !lines[i].trim() && i + 1 < lines.length && LIST_ITEM.test(lines[i + 1])) i++;
+    else break;
+  }
+  const stack = [];
+  for (const item of items) {
+    while (stack.length > 1 && item.indent < stack.at(-1).indent) stack.pop();
+    let top = stack.at(-1), parent = null;
+    if (!top) parent = root;
+    else if (item.indent > top.indent && top.last) parent = top.last;                       // вложенный список
+    else if (item.indent <= top.indent && top.ordered !== item.ordered) { stack.pop(); parent = top.parent; }  // другой вид списка: новый список рядом
+    if (parent) { const list = element(item.ordered ? "ol" : "ul"); parent.append(list); top = { indent: item.indent, list, last: null, ordered: item.ordered, parent }; stack.push(top); }
+    const li = element("li"); inlineLines(item.text, li); top.list.append(li); top.last = li;
+  }
+  return i;
+}
+function renderMarkdown(source) {
+  const root = element("div", undefined, "md");
+  const lines = String(source ?? "").replace(/\r\n?/g, "\n").split("\n");
+  let paragraph = [];
+  const flush = () => { if (!paragraph.length) return; const p = element("p"); inlineLines(paragraph.join("\n"), p); root.append(p); paragraph = []; };
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i]; let match;
+    if ((match = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/.exec(line))) {
+      flush(); const marker = match[1][0], size = match[1].length, body = [];
+      for (i++; i < lines.length; i++) { const close = /^\s*(`{3,}|~{3,})\s*$/.exec(lines[i]); if (close && close[1][0] === marker && close[1].length >= size) break; body.push(lines[i]); }
+      i++; const pre = element("pre"), code = element("code", body.join("\n")); if (match[2]) pre.dataset.lang = match[2]; pre.append(code); root.append(pre); continue;
+    }
+    if (!line.trim()) { flush(); i++; continue; }
+    if ((match = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line))) { flush(); const heading = element("h" + Math.min(match[1].length + 2, 6)); inlineMarkdown(match[2], heading); root.append(heading); i++; continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); root.append(element("hr")); i++; continue; }
+    if (/^\s*>/.test(line)) {
+      flush(); const quote = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) quote.push(lines[i++].replace(/^\s*>\s?/, ""));
+      const block = element("blockquote"); block.append(renderMarkdown(quote.join("\n"))); root.append(block); continue;
+    }
+    if (line.includes("|") && i + 1 < lines.length && TABLE_SEPARATOR.test(lines[i + 1]) && lines[i + 1].includes("-")) {
+      flush(); const table = element("table"), head = element("tr");
+      for (const cell of tableCells(line)) { const th = element("th"); inlineMarkdown(cell, th); head.append(th); }
+      const thead = element("thead"); thead.append(head); table.append(thead);
+      const tbody = element("tbody"); i += 2;
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) { const row = element("tr"); for (const cell of tableCells(lines[i++])) { const td = element("td"); inlineMarkdown(cell, td); row.append(td); } tbody.append(row); }
+      table.append(tbody); const wrap = element("div", undefined, "md-table"); wrap.append(table); root.append(wrap); continue;
+    }
+    if (LIST_ITEM.test(line)) { flush(); i = markdownList(lines, i, root); continue; }
+    paragraph.push(line); i++;
+  }
+  flush();
+  return root;
+}
+// ---------------------------------------------------------------------------------------------
+// Вызовы инструментов: вместо сырого JSON одна строка на вызов, подробности сворачиваются.
+const TOOL_TITLES = { read_file: "Чтение файла", write_file: "Запись файла", edit_file: "Правка файла", list_dir: "Просмотр папки", find_files: "Поиск файлов", search_text: "Поиск текста", load_skill: "Навык", run_shell: "Команда", memory_remember: "Запоминание", reminders_create: "Напоминание", reminders_list: "Список напоминаний", reminders_cancel: "Отмена напоминания", external_calendar_list_events: "Внешний календарь" };
+const shorten = (text, size) => { const flat = String(text ?? "").replace(/\s+/g, " ").trim(); return flat.length > size ? flat.slice(0, size - 1) + "…" : flat; };
+const clip = (text, size = 6000) => { const value = String(text ?? ""); return value.length > size ? value.slice(0, size) + "\n…[показано " + size + " символов из " + value.length + "]" : value; };
+function parseJson(text) { try { return JSON.parse(text); } catch { return undefined; } }
+function toolHint(name, args) {
+  if (!args || typeof args !== "object") return "";
+  const value = args.path ?? args.pattern ?? args.query ?? args.name ?? args.command ?? args.text ?? args.content ?? "";
+  return shorten(typeof value === "string" ? value : JSON.stringify(value), 70);
+}
+function toolOutcome(content) {
+  const payload = parseJson(content);
+  if (!payload || typeof payload !== "object" || !("data" in payload || "error" in payload)) return { ok: true, summary: shorten(content, 110), body: clip(content), extra: "" };
+  if (payload.error) { const text = `${payload.error.code ?? "error"}: ${payload.error.message ?? ""}`; return { ok: false, summary: shorten(text, 110), body: text, extra: "" }; }
+  const data = payload.data;
+  if (data && typeof data === "object" && "exit_code" in data) {
+    const output = [data.stdout ? clip(data.stdout) : "", data.stderr ? "stderr:\n" + clip(data.stderr, 2000) : ""].filter(Boolean).join("\n");
+    const first = String(data.stdout || data.stderr || "").split("\n").find(line => line.trim()) ?? "";
+    return { ok: data.exit_code === 0 && !data.timed_out, summary: data.timed_out ? "время вышло" : `код ${data.exit_code}` + (first ? " · " + shorten(first, 80) : ""), body: output || "(нет вывода)", extra: "" };
+  }
+  if (data && typeof data === "object" && typeof data.content === "string") {
+    const first = data.content.split("\n").find(line => line.trim()) ?? "";
+    return { ok: true, summary: shorten(first, 110), body: clip(data.content), extra: data.extra_instructions ?? "" };
+  }
+  return { ok: true, summary: shorten(JSON.stringify(data), 110), body: clip(JSON.stringify(data, null, 2)), extra: "" };
+}
+function toolSection(label, text) { const section = element("div", undefined, "tool-section"); section.append(element("span", label, "tool-section-label"), element("pre", text)); return section; }
+function renderToolCall(call) {
+  const details = element("details", undefined, "tool-call");
+  const summary = element("summary"); const outcome = call.result === undefined ? undefined : toolOutcome(call.result);
+  const status = element("span", outcome === undefined ? "…" : outcome.ok ? "✓" : "!", "tool-status " + (outcome === undefined ? "run" : outcome.ok ? "ok" : "err"));
+  summary.append(status, element("strong", TOOL_TITLES[call.name] ?? call.name, "tool-name"));
+  const hint = toolHint(call.name, call.arguments); if (hint) summary.append(element("span", hint, "tool-hint"));
+  summary.append(element("span", outcome === undefined ? "выполняется" : outcome.summary, "tool-result"));
+  details.append(summary);
+  const args = call.arguments && Object.keys(call.arguments).length ? (call.name === "run_shell" && typeof call.arguments.command === "string" ? call.arguments.command : clip(JSON.stringify(call.arguments, null, 2), 3000)) : "";
+  if (args) details.append(toolSection("Запрос", args));
+  if (outcome !== undefined) { details.append(toolSection("Результат", outcome.body)); if (outcome.extra) details.append(toolSection("Инструкции проекта", clip(outcome.extra, 3000))); }
+  return details;
+}
+function toolCallsOf(message) {
+  return (message.tool_calls || []).map(call => { const raw = call.function?.arguments; return { id: call.id, name: call.function?.name ?? "tool", arguments: typeof raw === "string" ? parseJson(raw) ?? {} : raw ?? {}, result: undefined }; });
+}
+function messageBlocks(messages) {
+  const blocks = [], byId = new Map(), waiting = [];
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      const calls = toolCallsOf(message);
+      if ((message.content || "").trim() || !calls.length) blocks.push({ kind: "assistant", content: message.content || "" });
+      if (calls.length) { blocks.push({ kind: "tools", calls }); for (const call of calls) { byId.set(call.id, call); waiting.push(call); } }
+    } else if (message.role === "tool") {
+      let call = message.tool_call_id ? byId.get(message.tool_call_id) : undefined;
+      if (!call) call = waiting.find(item => item.result === undefined);
+      if (call) call.result = message.content ?? ""; else blocks.push({ kind: "tools", calls: [{ id: message.id, name: message.name || "tool", arguments: {}, result: message.content ?? "" }] });
+    } else blocks.push({ kind: "user", content: message.content || "" });
+  }
+  return blocks;
+}
 function renderMessages(messages) {
   const container = $("messages");
   const welcome = $("welcome");
@@ -291,10 +429,12 @@ function renderMessages(messages) {
   if (welcome) welcome.remove();
   container.replaceChildren();
   if (!visibleMessages.length) { if (welcome) container.append(welcome); else container.append(state.welcome); }
-  else for (const message of visibleMessages) {
-    const article = element("article", undefined, "message " + (message.role === "user" ? "user" : message.role === "tool" ? "tool" : "assistant"));
-    article.append(element("span", message.role === "user" ? "ВЫ" : message.role === "tool" ? "ИНСТРУМЕНТ" : "NEMO", "message-label"));
-    article.append(document.createTextNode(message.content || "")); container.append(article);
+  else for (const block of messageBlocks(visibleMessages)) {
+    if (block.kind === "tools") { const run = element("div", undefined, "tool-run"); block.calls.forEach(call => run.append(renderToolCall(call))); container.append(run); continue; }
+    const article = element("article", undefined, "message " + (block.kind === "user" ? "user" : "assistant"));
+    article.append(element("span", block.kind === "user" ? "ВЫ" : "NEMO", "message-label"));
+    if (block.kind === "assistant") article.append(renderMarkdown(block.content)); else article.append(document.createTextNode(block.content));
+    container.append(article);
   }
   container.scrollTop = container.scrollHeight;
 }

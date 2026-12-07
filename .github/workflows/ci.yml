@@ -38,7 +38,7 @@ jobs:
       - name: Frontend
         run: |
           node --check api/static/app.js
-          node --test tests/frontend-chat.test.cjs
+          node --test tests/*.test.cjs
 
   # Образ песочницы участника 2 и тесты с настоящим Docker (на Linux-раннере Docker есть).
   sandbox:

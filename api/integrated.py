@@ -241,7 +241,8 @@ class IntegratedGateway:
         messages = await self.memory.short_term.get_messages(str(chat.id), limit=500)
         result = [{"id": m.id, "role": m.role, "content": m.content,
                    "task_id": m.task_id, "created_at": aware(m.created_at).isoformat(),
-                   "tool_calls": [c.to_openai() for c in m.tool_calls]} for m in messages]
+                   "tool_calls": [c.to_openai() for c in m.tool_calls],
+                   "tool_call_id": m.tool_call_id} for m in messages]
         # Pending requests are durable queue entries. Agent writes real history through P3.
         represented = {m.task_id for m in messages if m.role == "user"}
         tasks = (await db.scalars(select(Task).where(Task.conversation_id == chat.id)
