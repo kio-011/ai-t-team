@@ -136,6 +136,44 @@ bash scripts/restore.sh backups/nemo_YYYYMMDDTHHMMSSZ.sql.gz
 `nemo-user-<user_id>` (tar/snapshot): файлы пользователя и артефакты задач
 не попадают в `pg_dump`. Retention и расписание - общие с БД.
 
+## 6.1. Workspace и жёсткая квота
+
+В `docker-compose.yml` объявлен том `workspaces`. Сервис, который запускает
+P3 runtime (worker/agent), должен монтировать его одинаково для runtime и
+Docker daemon:
+
+```yaml
+services:
+  worker:
+    volumes:
+      - workspaces:/data/workspaces
+    environment:
+      NEMO_WORKSPACE_ROOT: /data/workspaces
+```
+
+Для bind mount путь на хосте должен быть одинаковым для процесса runtime и
+Docker daemon, иначе контейнер увидит другую папку.
+
+Жёсткая квота 100 МБ на пользователя делается на файловой системе:
+
+- XFS: project quota, см. `scripts/setup_workspace_quota.sh`;
+- ext4: project quota (`prjquota`) через `e2fsprogs`;
+- Windows/macOS/Docker Desktop: жёсткой гарантии нет, только `sync_workspace`
+  и замер размера. Это dev-режим, не сервер.
+
+Пример для XFS:
+
+```bash
+sudo bash scripts/setup_workspace_quota.sh /srv/nemo/workspaces 100G
+```
+
+Скрипт назначает project quota существующим папкам. Для новых пользователей
+его нужно запускать повторно (cron/systemd timer или hook после создания
+workspace).
+
+`NEMO_SANDBOX_USER` на Linux должен совпадать с uid:gid владельца папки,
+иначе контейнер может создать файлы, которые runtime не сможет удалить.
+
 ## 7. Обновление и откат
 
 ```bash

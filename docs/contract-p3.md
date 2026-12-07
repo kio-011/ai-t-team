@@ -194,6 +194,11 @@ await workspace.list_files(user_id=..., prefix="notes/")
 await workspace.delete(user_id=..., path="notes/a.txt")
 await workspace.cleanup(user_id=...)
 info = await workspace.info(user_id=...)  # host_path, container_path, used, quota
+check = await workspace.check_operation(
+    user_id=..., action="write", path="notes/plan.md", size_bytes=5200
+)
+info = await workspace.sync_workspace(user_id=...)
+info = await workspace.sync_workspace(user_id=..., paths=["notes/plan.md"])
 
 leases = LeaseManager(session_factory, default_ttl_seconds=900)
 lease = await leases.acquire(user_id, task_id)   # None, если пользователь занят
@@ -216,7 +221,10 @@ await sandbox.cleanup_idle()
 - Sandbox: один контейнер на активного пользователя, `/workspace`, CPU/RAM/
   pids/timeout, `read_only`, `cap_drop=ALL`, без Docker Socket и секретов.
 - Tool-runner: JSON в `NEMO_TOOL_REQUEST` → JSON на stdout:
-  `{ok, content, error_code, truncated, extra_instructions}`.
+  `{ok, content, error_code, truncated, extra_instructions, metadata}`.
+- P2 возвращает `metadata.changed_paths`; P3 проверяет пути через `stat`/
+  `sync_workspace` и обновляет `workspace_files` по диску.
+- После `run_shell` P3 делает полный `sync_workspace`.
 
 ### 3.4. Инфраструктура
 

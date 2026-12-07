@@ -24,11 +24,14 @@ from docker.models.containers import Container
 
 from observability.tracing import span
 from runtime.errors import (
+    FileTooLarge,
     InvalidUserId,
+    QuotaExceeded,
+    RuntimeFailure,
     SandboxUnavailable,
     ToolExecutionError,
 )
-from runtime.schemas import ExecResult, ToolResult
+from runtime.schemas import ExecResult, OperationCheck, ToolResult
 from runtime.workspace import WorkspaceManager
 
 logger = logging.getLogger(__name__)
@@ -195,6 +198,9 @@ class DockerSandbox:
         cwd: str | None = None,
         timeout_seconds: int | None = None,
         environment: dict[str, str] | None = None,
+        conversation_id: str | None = None,
+        traceparent: str | None = None,
+        sync_after: bool = True,
     ) -> ExecResult:
         if isinstance(command, str):
             if not command.strip():
@@ -213,7 +219,14 @@ class DockerSandbox:
         env = {
             "NEMO_USER_ID": str(user_id),
             "NEMO_TASK_ID": str(task_id),
+            "NEMO_WORKSPACE_MAX_FILE_BYTES": str(self.workspace.max_file_bytes),
+            "NEMO_WORKSPACE_QUOTA_BYTES": str(self.workspace.quota_bytes),
+            "NEMO_WORKSPACE_MAX_READ_BYTES": str(self.workspace.max_read_bytes),
         }
+        if conversation_id:
+            env["NEMO_CONVERSATION_ID"] = str(conversation_id)
+        if traceparent:
+            env["NEMO_TRACEPARENT"] = str(traceparent)
         if environment:
             env.update({str(k): str(v) for k, v in environment.items()})
 
@@ -241,6 +254,8 @@ class DockerSandbox:
                 )
             except TimeoutError:
                 await self.cancel(user_id)
+                if sync_after:
+                    await self.workspace.sync_workspace(user_id=user_id)
                 return ExecResult(
                     stdout="",
                     stderr=f"Команда превысила таймаут {timeout} с и была остановлена",
@@ -257,6 +272,8 @@ class DockerSandbox:
         raw_stdout, raw_stderr = result.output if isinstance(result.output, tuple) else (result.output, None)
         stdout, stdout_truncated = self._decode(raw_stdout)
         stderr, stderr_truncated = self._decode(raw_stderr)
+        if sync_after:
+            await self.workspace.sync_workspace(user_id=user_id)
         return ExecResult(
             stdout=stdout,
             stderr=stderr,
@@ -274,6 +291,8 @@ class DockerSandbox:
         command: str,
         cwd: str | None = None,
         timeout_seconds: int | None = None,
+        conversation_id: str | None = None,
+        traceparent: str | None = None,
     ) -> ExecResult:
         return await self.execute(
             user_id=user_id,
@@ -281,6 +300,8 @@ class DockerSandbox:
             command=command,
             cwd=cwd,
             timeout_seconds=timeout_seconds,
+            conversation_id=conversation_id,
+            traceparent=traceparent,
         )
 
     async def execute_tool(
@@ -291,13 +312,24 @@ class DockerSandbox:
         tool_name: str,
         arguments: dict[str, Any],
         timeout_seconds: int | None = None,
+        conversation_id: str | None = None,
+        traceparent: str | None = None,
     ) -> ToolResult:
+        check = await self._check_tool_operation(user_id, tool_name, arguments)
+        if check is not None and not check.allowed:
+            return ToolResult.failure(
+                check.message or "Операция запрещена",
+                error_code=check.error_code or "quota_exceeded",
+            )
+
         request = {
             "tool": tool_name,
             "arguments": arguments,
             "workdir": self.workspace.container_path,
             "user_id": str(user_id),
             "task_id": str(task_id),
+            "conversation_id": conversation_id,
+            "traceparent": traceparent,
         }
         encoded = base64.b64encode(
             json.dumps(request, ensure_ascii=False).encode("utf-8")
@@ -312,8 +344,12 @@ class DockerSandbox:
             command=command,
             timeout_seconds=timeout_seconds,
             environment={"NEMO_TOOL_REQUEST": encoded},
+            conversation_id=conversation_id,
+            traceparent=traceparent,
+            sync_after=False,
         )
         if result.timed_out:
+            await self.workspace.sync_workspace(user_id=user_id)
             return ToolResult.failure(
                 "Инструмент не успел выполниться", error_code="timeout"
             )
@@ -325,13 +361,81 @@ class DockerSandbox:
                 f"Tool-runner вернул некорректный ответ: {detail[:1000]}",
                 error_code="tool_error",
             )
+
+        metadata = dict(payload.get("metadata") or {})
+        changed_paths = metadata.get("changed_paths")
+        sync_paths: list[str] | None = None
+        if (
+            tool_name != "run_shell"
+            and isinstance(changed_paths, list)
+            and changed_paths
+            and all(isinstance(item, str) for item in changed_paths)
+        ):
+            sync_paths = changed_paths
+
+        try:
+            info = await self.workspace.sync_workspace(
+                user_id=user_id, paths=sync_paths
+            )
+        except (QuotaExceeded, FileTooLarge) as exc:
+            return ToolResult.failure(str(exc), error_code=exc.code)
+        except RuntimeFailure as exc:
+            return ToolResult.failure(str(exc), error_code=exc.code)
+
+        metadata["workspace"] = {
+            "used_bytes": info.used_bytes,
+            "quota_bytes": info.quota_bytes,
+        }
         return ToolResult(
             ok=bool(payload.get("ok")),
             content=str(payload.get("content") or ""),
             error_code=payload.get("error_code"),
             truncated=bool(payload.get("truncated")) or result.truncated,
             extra_instructions=payload.get("extra_instructions"),
-            metadata=dict(payload.get("metadata") or {}),
+            metadata=metadata,
+        )
+
+    async def _check_tool_operation(
+        self,
+        user_id: str,
+        tool_name: str,
+        arguments: dict[str, Any],
+    ) -> OperationCheck | None:
+        if tool_name == "run_shell":
+            return await self.workspace.check_operation(
+                user_id=user_id,
+                action="shell",
+            )
+
+        actions = {
+            "write_file": "write",
+            "edit_file": "edit",
+            "delete_file": "delete",
+            "remove_file": "delete",
+        }
+        action = actions.get(tool_name)
+        if action is None:
+            return None
+
+        path = arguments.get("path")
+        if not isinstance(path, str):
+            return OperationCheck(
+                allowed=False,
+                error_code="invalid_path",
+                message="Параметр path обязателен",
+            )
+
+        size_bytes: int | None = None
+        if action == "write":
+            content = arguments.get("content")
+            if isinstance(content, str):
+                size_bytes = len(content.encode("utf-8"))
+
+        return await self.workspace.check_operation(
+            user_id=user_id,
+            action=action,
+            path=path,
+            size_bytes=size_bytes,
         )
 
     @staticmethod
