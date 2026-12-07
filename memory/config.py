@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     sandbox_max_output_bytes: int = 200_000
     sandbox_idle_ttl_seconds: int = 900
     sandbox_network_enabled: bool = False
-    sandbox_runner_command: str = "python -m nemo_tools.runner"
+    sandbox_runner_command: str = "python -P -m nemo_tools.runner"
     sandbox_user: str = ""
 
     # Per-user workspace и sandbox (runtime П3).

@@ -30,6 +30,8 @@ x-nemo-app: &nemo-app
     NEMO_WORKSPACE_ROOT: ${NEMO_WORKSPACES_PATH:-/srv/nemo/workspaces}
     # Владелец папок на хосте и пользователь песочницы: один uid:gid (в образе приложения 10001).
     NEMO_SANDBOX_USER: ${NEMO_SANDBOX_USER:-10001:10001}
+    NEMO_SANDBOX_IMAGE: nemo-sandbox:latest
+    NEMO_SANDBOX_RUNNER_COMMAND: python -P -m nemo_tools.runner
   volumes:
     - ${NEMO_WORKSPACES_PATH:-/srv/nemo/workspaces}:${NEMO_WORKSPACES_PATH:-/srv/nemo/workspaces}
   depends_on:
@@ -152,6 +154,17 @@ services:
       retries: 3
       start_period: 20s
     stop_grace_period: 20s
+
+  # Сборка образа песочницы: docker compose --profile build build sandbox-image
+  # Контейнер не запускается: образ нужен worker'у, который создаёт контейнеры пользователей.
+  sandbox-image:
+    profiles: ["build"]
+    image: nemo-sandbox:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    command: ["true"]
+    restart: "no"
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.111.0

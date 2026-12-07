@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Настраивает XFS project quota для существующих workspace-папок.
 # Запуск от root на Linux-сервере:
-#   bash scripts/setup_workspace_quota.sh /srv/nemo/workspaces 100G
+#   bash scripts/setup_workspace_quota.sh /srv/nemo/workspaces 100m
 #
 # Требования:
 # - файловая система XFS смонтирована с prjquota/pquota;
@@ -14,7 +14,7 @@
 set -euo pipefail
 
 ROOT="${1:-/srv/nemo/workspaces}"
-QUOTA="${2:-100G}"
+QUOTA="${2:-100m}"   # квота НА КАЖДОГО пользователя, не на весь раздел
 
 if [[ ! -d "$ROOT" ]]; then
   echo "Workspace root not found: $ROOT" >&2

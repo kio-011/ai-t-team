@@ -1,0 +1,40 @@
+# Образ песочницы пользователя (участник 2). Собирает и запускает участник 3:
+# контейнер стартует как `sleep infinity`, а каждый вызов инструмента идёт через
+#   docker exec ... python -P -m nemo_tools.runner
+# Корневая файловая система контейнера только для чтения, поэтому пакет ставится
+# в образ при сборке, а байт-код компилируется заранее.
+#
+# Сборка из корня репозитория:
+#   docker build -f Dockerfile.sandbox -t nemo-sandbox:latest .
+FROM python:3.12-slim
+
+ARG SANDBOX_UID=10001
+ARG SANDBOX_GID=10001
+
+# Пользователь без прав root. Рантайм может запускать контейнер от другого uid:gid
+# (NEMO_SANDBOX_USER): он должен совпадать с владельцем папки на хосте.
+RUN groupadd --gid "${SANDBOX_GID}" sandbox \
+    && useradd --uid "${SANDBOX_UID}" --gid sandbox --home-dir /tmp --no-create-home \
+        --shell /bin/bash sandbox \
+    && mkdir /workspace \
+    && chown sandbox:sandbox /workspace
+
+# Пакет инструментов на стандартной библиотеке: зависимостей и сети не нужно.
+COPY nemo_tools /opt/nemo/nemo_tools
+RUN python -m compileall -q /opt/nemo/nemo_tools \
+    && chmod -R a-w /opt/nemo \
+    && chmod -R a+rX /opt/nemo
+
+ENV PYTHONPATH=/opt/nemo \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    NEMO_STATE_DIR=/tmp/nemo_state \
+    HOME=/tmp
+
+USER sandbox
+WORKDIR /workspace
+
+HEALTHCHECK --interval=60s --timeout=10s --start-period=5s \
+    CMD ["python", "-P", "-c", "import nemo_tools.runner"]
+
+CMD ["sleep", "infinity"]

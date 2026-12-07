@@ -166,13 +166,13 @@ Docker daemon, иначе контейнер увидит другую папк�
 
 - XFS: project quota, см. `scripts/setup_workspace_quota.sh`;
 - ext4: project quota (`prjquota`) через `e2fsprogs`;
-- Windows/macOS/Docker Desktop: жёсткой гарантии нет, только `sync_workspace`
+- Windows/macOS/Docker Desktop (только dev): жёсткой гарантии нет, только `sync_workspace`
   и замер размера. Это dev-режим, не сервер.
 
 Пример для XFS:
 
 ```bash
-sudo bash scripts/setup_workspace_quota.sh /srv/nemo/workspaces 100G
+sudo bash scripts/setup_workspace_quota.sh /srv/nemo/workspaces 100m
 ```
 
 Скрипт назначает project quota существующим папкам. Для новых пользователей
@@ -181,6 +181,20 @@ workspace).
 
 `NEMO_SANDBOX_USER` на Linux должен совпадать с uid:gid владельца папки,
 иначе контейнер может создать файлы, которые runtime не сможет удалить.
+
+## 6.2. Образ песочницы
+
+Образ `nemo-sandbox:latest` собирается из `Dockerfile.sandbox` (участник 2) и должен
+существовать на том хосте Docker, где работает `worker`:
+
+```bash
+docker compose --profile build build sandbox-image
+```
+
+В образе пакет `nemo_tools` на стандартной библиотеке, пользователь без прав root
+(uid 10001 по умолчанию), корень только для чтения, сети нет. Без образа `worker`
+пишет «песочница недоступна» и отключает файловые инструменты и shell, а чат
+продолжает работать. Проверка: `python -m api.worker --check`.
 
 ## 7. Обновление и откат
 

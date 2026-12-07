@@ -6,7 +6,7 @@
 ## 1. Как П3 вызывает инструмент
 `DockerSandbox.execute_tool()` выполняет команду из настройки
 `NEMO_SANDBOX_RUNNER_COMMAND` (по умолчанию
-`python -m nemo_tools.runner`) и передаёт запрос через переменную окружения:
+`python -P -m nemo_tools.runner`; флаг `-P` не даёт файлам из `/workspace` подменить пакет `nemo_tools`) и передаёт запрос через переменную окружения:
 
 ```text
 NEMO_TOOL_REQUEST = base64(JSON)
