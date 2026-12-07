@@ -26,6 +26,7 @@ from integrations.agent_bridge import (
     active_context,
     call_context,
 )
+from integrations.participant4_tools import register_application_tools
 from integrations.sandbox_tools import SandboxInstructionLoader, register_sandbox_tools
 from memory.config import Settings as MemorySettings
 from memory.service import MemoryService
@@ -74,6 +75,8 @@ class IntegratedGateway:
             self.memory.long_term.embedder = None
         self.runtime = RuntimeService.create(self.db.session_factory, self.memory_settings)
         self.registry = ToolRegistry()
+        if settings.role != "web":
+            register_application_tools(self.registry, sessions, settings)
         self.registry.register(ToolDefinition("memory_remember", "Сохранить факт по просьбе пользователя",
             {"type": "object", "properties": {"content": {"type": "string", "minLength": 1, "maxLength": 4000}},
              "required": ["content"], "additionalProperties": False}, self._remember))
@@ -161,6 +164,7 @@ class IntegratedGateway:
             await asyncio.gather(*jobs, return_exceptions=True)
         if self.github:
             await self.github.aclose()
+        await self.runtime.sandbox.close()
         await self.http.aclose()
         await self.memory.close()
 

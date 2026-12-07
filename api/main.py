@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
+from . import user_services
 from .config import Settings
 from .db import (
     Base,
@@ -335,23 +336,15 @@ def create_app(settings: Settings | None = None, gateway=None):
         return await forward(request, user, "POST", "/files", upload=(name, content))
 
     def reminder_data(record):
-        return {"id": record.id, "text": record.text, "due_at": datetime.fromtimestamp(record.due_at, UTC).isoformat(),
-                "timezone": record.timezone, "recurrence": record.recurrence, "status": record.status}
+        return user_services.reminder_data(record)
 
     @app.get(PREFIX + "/reminders")
     def reminders(user=Depends(current_user)):
-        with sessions() as db:
-            return [reminder_data(r) for r in db.scalars(select(Reminder).where(Reminder.user_id == user.id).order_by(Reminder.due_at))]
+        return user_services.list_reminders(sessions, user.id)
 
     @app.post(PREFIX + "/reminders", status_code=201)
     def add_reminder(payload: ReminderInput, user=Depends(current_user)):
-        if payload.due_at.timestamp() <= now():
-            fail(422, "past_reminder", "Время напоминания должно быть в будущем")
-        with sessions.begin() as db:
-            record = Reminder(id=uid(), user_id=user.id, text=payload.text, due_at=int(payload.due_at.timestamp()),
-                              timezone=payload.timezone, recurrence=payload.recurrence, status="active")
-            db.add(record)
-            return reminder_data(record)
+        return user_services.create_reminder(sessions, user.id, payload)
 
     def owned_reminder(db, reminder_id, user):
         record = db.get(Reminder, str(reminder_id))
@@ -371,10 +364,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.delete(PREFIX + "/reminders/{reminder_id}")
     def cancel_reminder(reminder_id: UUID, user=Depends(current_user)):
-        with sessions.begin() as db:
-            record = owned_reminder(db, reminder_id, user)
-            record.status = "cancelled"
-        return {"ok": True}
+        return user_services.cancel_reminder(sessions, user.id, reminder_id)
 
     @app.get(PREFIX + "/notifications")
     def notifications(user=Depends(current_user)):
@@ -519,29 +509,7 @@ def create_app(settings: Settings | None = None, gateway=None):
 
     @app.get(PREFIX + "/external-calendar/events")
     async def external_calendar(user=Depends(current_user)):
-        if not settings.external_calendar_url:
-            fail(503, "calendar_not_configured", "Внешний календарь ещё не настроен")
-        from icalendar import Calendar
-        try:
-            async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
-                async with client.stream("GET", settings.external_calendar_url) as response:
-                    response.raise_for_status()
-                    content = bytearray()
-                    async for chunk in response.aiter_bytes():
-                        content.extend(chunk)
-                        if len(content) > 2 * 1024 * 1024:
-                            fail(502, "calendar_too_large", "Слишком большой ответ календаря")
-            calendar = Calendar.from_ical(bytes(content))
-            events = []
-            for event in calendar.walk("VEVENT")[:500]:
-                start = event.decoded("DTSTART", None)
-                end = event.decoded("DTEND", None)
-                events.append({"id": str(event.get("UID", "")), "title": str(event.get("SUMMARY", "")),
-                    "starts_at": start.isoformat() if start else None, "ends_at": end.isoformat() if end else None,
-                    "recurrence": str(event.get("RRULE", "")), "location": str(event.get("LOCATION", ""))})
-            return {"events": events, "updated_at": now()}
-        except (httpx.HTTPError, ValueError):
-            fail(502, "external_calendar_unavailable", "Не удалось прочитать внешний календарь")
+        return await user_services.external_calendar_events(settings)
 
     @app.get("/internal/v1/users/{user_id}/external-calendar/events")
     async def service_external_calendar(user=Depends(service_user)):
@@ -550,41 +518,6 @@ def create_app(settings: Settings | None = None, gateway=None):
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html")
-
-    if getattr(gateway, "execution", "") == "integrated":
-        from fastapi import HTTPException
-        from pydantic import ValidationError
-
-        from agent_core.contracts import ErrorInfo, ToolDefinition, ToolResult
-        from integrations.participant4_tools import TOOLS
-
-        def tool_handler(name):
-            async def execute(arguments, context):
-                context.check_cancelled()
-                with sessions() as db:
-                    user = db.get(User, context.user_id)
-                if user is None:
-                    return ToolResult(error=ErrorInfo("not_found", "Пользователь не найден"))
-                try:
-                    if name == "reminders_create":
-                        data = add_reminder(ReminderInput.model_validate(arguments), user)
-                    elif name == "reminders_list":
-                        data = reminders(user)
-                    elif name == "reminders_cancel":
-                        data = cancel_reminder(UUID(arguments["reminder_id"]), user)
-                    else:
-                        data = await external_calendar(user)
-                    return ToolResult(data=data)
-                except HTTPException as exc:
-                    detail = exc.detail
-                    return ToolResult(error=ErrorInfo(detail["code"], detail["message"]))
-                except (ValidationError, ValueError):
-                    return ToolResult(error=ErrorInfo("invalid_args", "Проверьте параметры инструмента"))
-            return execute
-
-        for tool in TOOLS:
-            gateway.registry.register(ToolDefinition(tool["name"], tool["description"],
-                tool["parameters"], tool_handler(tool["name"])))
 
     app.mount("/assets", StaticFiles(directory=STATIC), name="assets")
     return app

@@ -16,6 +16,7 @@ import errno
 import os
 import stat
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -85,7 +86,15 @@ def atomic_write(target: Path, data: bytes) -> bool:
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(temp, _DEFAULT_MODE if mode is None else mode)
-        os.replace(temp, target)
+        for attempt in range(6):
+            try:
+                os.replace(temp, target)
+                break
+            except PermissionError as exc:
+                # Concurrent Windows readers/antivirus can briefly deny replacement.
+                if os.name != "nt" or exc.winerror not in (5, 32, 33) or attempt == 5:
+                    raise
+                time.sleep(.01 * (attempt + 1))
     except BaseException as exc:
         with contextlib.suppress(OSError):
             temp.unlink()

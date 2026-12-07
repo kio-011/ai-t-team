@@ -271,7 +271,7 @@ async def test_loader_formats_instructions_and_skills(runtime, workspace):
     (workspace / "sub").mkdir()
     (workspace / "sub/AGENTS.md").write_text("вложенный", encoding="utf-8")
     (workspace / "skills/demo").mkdir(parents=True)
-    (workspace / "skills/demo/SKILL.md").write_text("---\ndescription: Демо\n---\n")
+    (workspace / "skills/demo/SKILL.md").write_text("---\ndescription: Демо\n---\n", encoding="utf-8")
     parts = await SandboxInstructionLoader(runtime).load(make_context())
     assert len(parts) == 2
     assert "Отвечай кратко." in parts[0] and "AGENTS.md" in parts[0]

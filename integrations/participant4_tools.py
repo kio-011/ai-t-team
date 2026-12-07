@@ -59,3 +59,41 @@ class Participant4Tools:
             return {"ok": False, "content": "Некорректные аргументы инструмента", "error_code": "invalid_args"}
         except httpx.HTTPError:
             return {"ok": False, "content": "Сервис интеграций временно недоступен", "error_code": "integration_unavailable"}
+
+
+def register_application_tools(registry, sessions, settings):
+    """Register in the executing process, including a worker without FastAPI."""
+    from fastapi import HTTPException
+    from pydantic import ValidationError
+
+    from agent_core.contracts import ErrorInfo, ToolDefinition, ToolResult
+    from api import user_services
+    from api.db import User
+    from api.schemas import ReminderInput
+
+    def handler(name):
+        async def execute(arguments, context):
+            context.check_cancelled()
+            with sessions() as db:
+                if db.get(User, context.user_id) is None:
+                    return ToolResult(error=ErrorInfo("not_found", "Пользователь не найден"))
+            try:
+                if name == "reminders_create":
+                    data = user_services.create_reminder(sessions, context.user_id,
+                        ReminderInput.model_validate(arguments))
+                elif name == "reminders_list":
+                    data = user_services.list_reminders(sessions, context.user_id)
+                elif name == "reminders_cancel":
+                    data = user_services.cancel_reminder(sessions, context.user_id,
+                        UUID(arguments["reminder_id"]))
+                else:
+                    data = await user_services.external_calendar_events(settings)
+                return ToolResult(data=data)
+            except HTTPException as exc:
+                return ToolResult(error=ErrorInfo(exc.detail["code"], exc.detail["message"]))
+            except (ValidationError, ValueError):
+                return ToolResult(error=ErrorInfo("invalid_args", "Проверьте параметры инструмента"))
+        return execute
+
+    for tool in TOOLS:
+        registry.register(ToolDefinition(tool["name"], tool["description"], tool["parameters"], handler(tool["name"])))

@@ -46,6 +46,10 @@ def stack(tmp_path, monkeypatch, handler):
     gateway = IntegratedGateway(settings, sessions, llm=llm, http_client=http,
         memory_settings=MemorySettings(database_url=settings.database_url,
             workspace_root=str(tmp_path / "workspaces"), _env_file=None))
+    async def no_docker():
+        return False
+    # A unit integration stack never probes the host Docker daemon.
+    monkeypatch.setattr(gateway.runtime.sandbox, "health", no_docker)
     return create_app(settings, gateway=gateway), gateway, engine
 
 

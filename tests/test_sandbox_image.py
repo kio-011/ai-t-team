@@ -123,12 +123,13 @@ def _run_runner(flag: list[str], cwd: Path) -> dict:
     return json.loads(process.stdout.splitlines()[-1])
 
 
+@pytest.mark.skipif(sys.flags.isolated, reason="Embedded isolated Python already ignores the working directory")
 def test_runner_ignores_a_nemo_tools_package_planted_in_the_workspace(tmp_path):
     shadow = tmp_path / "nemo_tools"
     shadow.mkdir()
     (shadow / "__init__.py").write_text("")
     (shadow / "runner.py").write_text(
-        'import json\nprint(json.dumps({"ok": True, "content": "ПОДМЕНА"}))\n'
+        'import json\nprint(json.dumps({"ok": True, "content": "ПОДМЕНА"}))\n', encoding="utf-8"
     )
     assert _run_runner([], tmp_path)["content"] == "ПОДМЕНА"  # без -P пакет подменяется
     safe = _run_runner(["-P"], tmp_path)

@@ -55,15 +55,17 @@ def test_write_creates_file_with_nested_dirs(workspace):
 
 def test_write_overwrites_and_keeps_mode(workspace):
     target = workspace / "a.txt"
-    target.write_text("old")
+    target.write_text("old", encoding="utf-8", newline="")
     os.chmod(target, 0o640)
+    expected_mode = stat.S_IMODE(target.stat().st_mode)
     result = write_file({"path": "a.txt", "content": "new"}, make_ctx(workspace))
     assert result.ok and result.metadata["created"] is False
-    assert target.read_text() == "new"
-    assert stat.S_IMODE(target.stat().st_mode) == 0o640
+    assert target.read_text(encoding="utf-8") == "new"
+    assert stat.S_IMODE(target.stat().st_mode) == expected_mode
     assert leftovers(workspace) == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows does not implement POSIX mode bits")
 def test_write_new_file_has_default_mode(workspace):
     write_file({"path": "a.txt", "content": "x"}, make_ctx(workspace))
     assert stat.S_IMODE((workspace / "a.txt").stat().st_mode) == 0o644
@@ -105,11 +107,12 @@ def test_write_into_directory_target_fails(workspace):
 
 
 def test_write_when_parent_is_a_file_fails(workspace):
-    (workspace / "f").write_text("x")
+    (workspace / "f").write_text("x", encoding="utf-8", newline="")
     result = write_file({"path": "f/inner.txt", "content": "x"}, make_ctx(workspace))
     assert (result.ok, result.error_code) == (False, INVALID_PATH)
 
 
+@pytest.mark.usefixtures("symlink_support")
 def test_write_through_symlink_to_outside_is_blocked(workspace, tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -119,22 +122,23 @@ def test_write_through_symlink_to_outside_is_blocked(workspace, tmp_path):
     assert list(outside.iterdir()) == []
 
 
+@pytest.mark.usefixtures("symlink_support")
 def test_write_through_symlink_inside_replaces_target_keeps_link(workspace):
-    (workspace / "real.txt").write_text("old")
+    (workspace / "real.txt").write_text("old", encoding="utf-8", newline="")
     (workspace / "alias.txt").symlink_to("real.txt")
     result = write_file({"path": "alias.txt", "content": "new"}, make_ctx(workspace))
     assert result.ok
     assert (workspace / "alias.txt").is_symlink()
-    assert (workspace / "real.txt").read_text() == "new"
+    assert (workspace / "real.txt").read_text(encoding="utf-8") == "new"
 
 
 def test_write_too_large_does_not_touch_existing_file(workspace):
-    (workspace / "a.txt").write_text("keep")
+    (workspace / "a.txt").write_text("keep", encoding="utf-8", newline="")
     result = write_file(
         {"path": "a.txt", "content": "x" * 11}, make_ctx(workspace, max_file_bytes=10)
     )
     assert (result.ok, result.error_code) == (False, FILE_TOO_LARGE)
-    assert (workspace / "a.txt").read_text() == "keep"
+    assert (workspace / "a.txt").read_text(encoding="utf-8") == "keep"
 
 
 def test_write_size_is_counted_in_bytes_not_characters(workspace):
@@ -163,7 +167,7 @@ def test_write_rejects_unencodable_content(workspace):
 
 
 def test_write_no_space_keeps_old_file_and_cleans_up(workspace, monkeypatch):
-    (workspace / "a.txt").write_text("old")
+    (workspace / "a.txt").write_text("old", encoding="utf-8", newline="")
 
     def no_space(*_args, **_kwargs):
         raise OSError(errno.ENOSPC, "No space left on device")
@@ -171,12 +175,12 @@ def test_write_no_space_keeps_old_file_and_cleans_up(workspace, monkeypatch):
     monkeypatch.setattr(os, "replace", no_space)
     result = write_file({"path": "a.txt", "content": "new"}, make_ctx(workspace))
     assert (result.ok, result.error_code) == (False, QUOTA_EXCEEDED)
-    assert (workspace / "a.txt").read_text() == "old"
+    assert (workspace / "a.txt").read_text(encoding="utf-8") == "old"
     assert leftovers(workspace) == []
 
 
 def test_write_fsync_failure_keeps_old_file_and_cleans_up(workspace, monkeypatch):
-    (workspace / "a.txt").write_text("old")
+    (workspace / "a.txt").write_text("old", encoding="utf-8", newline="")
 
     def broken(_fd):
         raise OSError(errno.EDQUOT if hasattr(errno, "EDQUOT") else errno.ENOSPC, "quota")
@@ -184,7 +188,7 @@ def test_write_fsync_failure_keeps_old_file_and_cleans_up(workspace, monkeypatch
     monkeypatch.setattr(os, "fsync", broken)
     result = write_file({"path": "a.txt", "content": "new"}, make_ctx(workspace))
     assert (result.ok, result.error_code) == (False, QUOTA_EXCEEDED)
-    assert (workspace / "a.txt").read_text() == "old"
+    assert (workspace / "a.txt").read_text(encoding="utf-8") == "old"
     assert leftovers(workspace) == []
 
 
@@ -215,7 +219,7 @@ def test_concurrent_writes_leave_one_complete_version(workspace):
         thread.join()
 
     assert errors == []
-    assert (workspace / "shared.txt").read_text() in versions
+    assert (workspace / "shared.txt").read_text(encoding="utf-8") in versions
     assert leftovers(workspace) == []
 
 
@@ -223,7 +227,7 @@ def test_concurrent_writes_leave_one_complete_version(workspace):
 
 
 def test_edit_replaces_single_match(workspace):
-    (workspace / "a.txt").write_text("hello world\n", encoding="utf-8")
+    (workspace / "a.txt").write_text("hello world\n", encoding="utf-8", newline="")
     result = edit_file(
         {"path": "a.txt", "old_text": "world", "new_text": "мир"}, make_ctx(workspace)
     )
@@ -234,62 +238,62 @@ def test_edit_replaces_single_match(workspace):
 
 
 def test_edit_can_delete_text_with_empty_new_text(workspace):
-    (workspace / "a.txt").write_text("keep REMOVE keep")
+    (workspace / "a.txt").write_text("keep REMOVE keep", encoding="utf-8", newline="")
     result = edit_file(
         {"path": "a.txt", "old_text": " REMOVE", "new_text": ""}, make_ctx(workspace)
     )
     assert result.ok
-    assert (workspace / "a.txt").read_text() == "keep keep"
+    assert (workspace / "a.txt").read_text(encoding="utf-8") == "keep keep"
 
 
 def test_edit_multiline_fragment(workspace):
-    (workspace / "a.py").write_text("def f():\n    return 1\n\nprint(f())\n")
+    (workspace / "a.py").write_text("def f():\n    return 1\n\nprint(f())\n", encoding="utf-8", newline="")
     result = edit_file(
         {"path": "a.py", "old_text": "    return 1\n", "new_text": "    return 2\n"},
         make_ctx(workspace),
     )
     assert result.ok
-    assert (workspace / "a.py").read_text() == "def f():\n    return 2\n\nprint(f())\n"
+    assert (workspace / "a.py").read_text(encoding="utf-8") == "def f():\n    return 2\n\nprint(f())\n"
 
 
 def test_edit_no_match_changes_nothing(workspace):
-    (workspace / "a.txt").write_text("abc")
+    (workspace / "a.txt").write_text("abc", encoding="utf-8", newline="")
     result = edit_file(
         {"path": "a.txt", "old_text": "zzz", "new_text": "x"}, make_ctx(workspace)
     )
     assert (result.ok, result.error_code) == (False, TOOL_ERROR)
     assert "не найден" in result.content
-    assert (workspace / "a.txt").read_text() == "abc"
+    assert (workspace / "a.txt").read_text(encoding="utf-8") == "abc"
 
 
 def test_edit_ambiguous_match_changes_nothing(workspace):
-    (workspace / "a.txt").write_text("a b a b a")
+    (workspace / "a.txt").write_text("a b a b a", encoding="utf-8", newline="")
     result = edit_file(
         {"path": "a.txt", "old_text": "a", "new_text": "X"}, make_ctx(workspace)
     )
     assert (result.ok, result.error_code) == (False, TOOL_ERROR)
     assert "3 раз" in result.content
-    assert (workspace / "a.txt").read_text() == "a b a b a"
+    assert (workspace / "a.txt").read_text(encoding="utf-8") == "a b a b a"
 
 
 def test_edit_overlapping_matches_count_as_non_overlapping(workspace):
-    (workspace / "a.txt").write_text("aaa")
+    (workspace / "a.txt").write_text("aaa", encoding="utf-8", newline="")
     result = edit_file(
         {"path": "a.txt", "old_text": "aa", "new_text": "X"}, make_ctx(workspace)
     )
     # str.count не считает пересечения: одно совпадение, меняется первое
     assert result.ok
-    assert (workspace / "a.txt").read_text() == "Xa"
+    assert (workspace / "a.txt").read_text(encoding="utf-8") == "Xa"
 
 
 def test_edit_empty_old_text_is_rejected(workspace):
-    (workspace / "a.txt").write_text("abc")
+    (workspace / "a.txt").write_text("abc", encoding="utf-8", newline="")
     result = edit_file({"path": "a.txt", "old_text": "", "new_text": "x"}, make_ctx(workspace))
     assert (result.ok, result.error_code) == (False, INVALID_REQUEST)
 
 
 def test_edit_same_text_is_a_no_op_without_changed_paths(workspace):
-    (workspace / "a.txt").write_text("abc")
+    (workspace / "a.txt").write_text("abc", encoding="utf-8", newline="")
     result = edit_file({"path": "a.txt", "old_text": "b", "new_text": "b"}, make_ctx(workspace))
     assert result.ok
     assert result.metadata["changed_paths"] == []
@@ -319,7 +323,7 @@ def test_edit_outside_workspace(workspace):
 
 
 def test_edit_source_file_too_large(workspace):
-    (workspace / "a.txt").write_text("x" * 20)
+    (workspace / "a.txt").write_text("x" * 20, encoding="utf-8", newline="")
     result = edit_file(
         {"path": "a.txt", "old_text": "x", "new_text": "y"}, make_ctx(workspace, max_file_bytes=10)
     )
@@ -327,13 +331,13 @@ def test_edit_source_file_too_large(workspace):
 
 
 def test_edit_result_too_large_keeps_original(workspace):
-    (workspace / "a.txt").write_text("ab")
+    (workspace / "a.txt").write_text("ab", encoding="utf-8", newline="")
     result = edit_file(
         {"path": "a.txt", "old_text": "a", "new_text": "y" * 20},
         make_ctx(workspace, max_file_bytes=10),
     )
     assert (result.ok, result.error_code) == (False, FILE_TOO_LARGE)
-    assert (workspace / "a.txt").read_text() == "ab"
+    assert (workspace / "a.txt").read_text(encoding="utf-8") == "ab"
 
 
 def test_edit_hints_about_windows_line_endings(workspace):
@@ -349,12 +353,13 @@ def test_edit_preserves_mode_and_crlf(workspace):
     target = workspace / "a.txt"
     target.write_bytes(b"one\r\ntwo\r\n")
     os.chmod(target, 0o600)
+    expected_mode = stat.S_IMODE(target.stat().st_mode)
     result = edit_file(
         {"path": "a.txt", "old_text": "two", "new_text": "2"}, make_ctx(workspace)
     )
     assert result.ok
     assert target.read_bytes() == b"one\r\n2\r\n"
-    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert stat.S_IMODE(target.stat().st_mode) == expected_mode
 
 
 @pytest.mark.parametrize(
@@ -367,13 +372,13 @@ def test_edit_preserves_mode_and_crlf(workspace):
     ],
 )
 def test_edit_validates_arguments(workspace, args):
-    (workspace / "a.txt").write_text("a")
+    (workspace / "a.txt").write_text("a", encoding="utf-8", newline="")
     result = edit_file(args, make_ctx(workspace))
     assert (result.ok, result.error_code) == (False, INVALID_REQUEST)
 
 
 def test_edit_no_space_keeps_original(workspace, monkeypatch):
-    (workspace / "a.txt").write_text("old")
+    (workspace / "a.txt").write_text("old", encoding="utf-8", newline="")
 
     def no_space(*_args, **_kwargs):
         raise OSError(errno.ENOSPC, "No space left on device")
@@ -381,7 +386,7 @@ def test_edit_no_space_keeps_original(workspace, monkeypatch):
     monkeypatch.setattr(os, "replace", no_space)
     result = edit_file({"path": "a.txt", "old_text": "old", "new_text": "new"}, make_ctx(workspace))
     assert (result.ok, result.error_code) == (False, QUOTA_EXCEEDED)
-    assert (workspace / "a.txt").read_text() == "old"
+    assert (workspace / "a.txt").read_text(encoding="utf-8") == "old"
     assert leftovers(workspace) == []
 
 

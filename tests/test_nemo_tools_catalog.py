@@ -19,9 +19,9 @@ SPEC_KEYS = {"name", "description", "parameters", "executor", "available", "unav
 def workspace(tmp_path):
     root = tmp_path / "ws"
     root.mkdir()
-    (root / "a.txt").write_text("hello world\n", encoding="utf-8")
+    (root / "a.txt").write_text("hello world\n", encoding="utf-8", newline="")
     (root / "skills/demo").mkdir(parents=True)
-    (root / "skills/demo/SKILL.md").write_text("---\ndescription: демо\n---\nтекст")
+    (root / "skills/demo/SKILL.md").write_text("---\ndescription: демо\n---\nтекст", encoding="utf-8", newline="")
     return root
 
 

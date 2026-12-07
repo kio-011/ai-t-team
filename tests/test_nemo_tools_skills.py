@@ -33,7 +33,7 @@ def make_ctx(workspace, **overrides) -> ToolContext:
 def skill(root, name, text):
     target = root / "skills" / name / "SKILL.md"
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8")
+    target.write_text(text, encoding="utf-8", newline="")
     return target
 
 
@@ -105,16 +105,17 @@ def test_index_skips_broken_entries_and_counts_them(workspace):
     skill(workspace, "empty", "")
     (workspace / "skills" / "no-file").mkdir()
     (workspace / "skills" / "bad name").mkdir()
-    (workspace / "skills" / "note.txt").write_text("не каталог")
+    (workspace / "skills" / "note.txt").write_text("не каталог", encoding="utf-8", newline="")
     result = get_skills_index({}, make_ctx(workspace))
     assert result.content == "- good: ok"
     assert result.metadata["skipped"] == 3
 
 
+@pytest.mark.usefixtures("symlink_support")
 def test_index_ignores_symlinked_skill_pointing_outside(workspace, tmp_path):
     outside = tmp_path / "outside"
     (outside / "evil").mkdir(parents=True)
-    (outside / "evil" / "SKILL.md").write_text("---\ndescription: чужой\n---\n")
+    (outside / "evil" / "SKILL.md").write_text("---\ndescription: чужой\n---\n", encoding="utf-8", newline="")
     (workspace / "skills").mkdir()
     (workspace / "skills" / "evil").symlink_to(outside / "evil")
     assert get_skills_index({}, make_ctx(workspace)).content == ""
@@ -171,10 +172,11 @@ def test_load_skill_requires_string_name(workspace):
     assert load_skill({"name": 5}, make_ctx(workspace)).error_code == INVALID_REQUEST
 
 
+@pytest.mark.usefixtures("symlink_support")
 def test_load_skill_blocks_symlink_to_outside(workspace, tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
-    (outside / "SKILL.md").write_text("секрет")
+    (outside / "SKILL.md").write_text("секрет", encoding="utf-8", newline="")
     (workspace / "skills").mkdir()
     (workspace / "skills" / "evil").symlink_to(outside)
     result = load_skill({"name": "evil"}, make_ctx(workspace))

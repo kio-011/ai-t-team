@@ -69,7 +69,7 @@ def test_normalize_rejects_non_strings(raw):
 
 def test_resolve_existing_and_new_files(workspace):
     (workspace / "dir").mkdir()
-    (workspace / "dir" / "a.txt").write_text("x")
+    (workspace / "dir" / "a.txt").write_text("x", encoding="utf-8", newline="")
 
     existing = resolve_in_workspace(workspace, "dir/a.txt")
     assert existing.absolute == (workspace / "dir" / "a.txt").resolve()
@@ -96,7 +96,7 @@ def test_resolve_missing_workspace(tmp_path):
 
 def test_resolve_workspace_must_be_directory(tmp_path):
     file_path = tmp_path / "file"
-    file_path.write_text("x")
+    file_path.write_text("x", encoding="utf-8", newline="")
     with pytest.raises(ToolError) as excinfo:
         resolve_in_workspace(file_path, "a.txt")
     assert _code(excinfo) == NOT_FOUND
@@ -104,14 +104,16 @@ def test_resolve_workspace_must_be_directory(tmp_path):
 
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="нет символических ссылок")
 class TestSymlinks:
+    @pytest.mark.usefixtures("symlink_support")
     def test_link_to_outside_file_is_blocked(self, workspace, tmp_path):
         secret = tmp_path / "secret.txt"
-        secret.write_text("secret")
+        secret.write_text("secret", encoding="utf-8", newline="")
         (workspace / "AGENTS.md").symlink_to(secret)
         with pytest.raises(ToolError) as excinfo:
             resolve_in_workspace(workspace, "AGENTS.md")
         assert _code(excinfo) == PATH_OUTSIDE_WORKSPACE
 
+    @pytest.mark.usefixtures("symlink_support")
     def test_link_to_outside_directory_is_blocked_for_new_file(self, workspace, tmp_path):
         outside = tmp_path / "outside"
         outside.mkdir()
@@ -120,13 +122,15 @@ class TestSymlinks:
             resolve_in_workspace(workspace, "out/new.txt")
         assert _code(excinfo) == PATH_OUTSIDE_WORKSPACE
 
+    @pytest.mark.usefixtures("symlink_support")
     def test_link_inside_workspace_is_allowed(self, workspace):
         (workspace / "real").mkdir()
-        (workspace / "real" / "a.txt").write_text("x")
+        (workspace / "real" / "a.txt").write_text("x", encoding="utf-8", newline="")
         (workspace / "alias").symlink_to(workspace / "real", target_is_directory=True)
         resolved = resolve_in_workspace(workspace, "alias/a.txt")
         assert resolved.absolute == (workspace / "real" / "a.txt").resolve()
 
+    @pytest.mark.usefixtures("symlink_support")
     def test_sibling_directory_with_same_prefix_is_blocked(self, tmp_path):
         root = tmp_path / "ws"
         sibling = tmp_path / "ws2"
@@ -137,12 +141,14 @@ class TestSymlinks:
             resolve_in_workspace(root, "link/a.txt")
         assert _code(excinfo) == PATH_OUTSIDE_WORKSPACE
 
+    @pytest.mark.usefixtures("symlink_support")
     def test_link_to_root_is_not_a_file(self, workspace):
         (workspace / "self").symlink_to(workspace, target_is_directory=True)
         with pytest.raises(ToolError) as excinfo:
             resolve_in_workspace(workspace, "self")
         assert _code(excinfo) == INVALID_PATH
 
+    @pytest.mark.usefixtures("symlink_support")
     def test_symlink_loop_never_escapes_workspace(self, workspace):
         # Python 3.11-3.12 бросают RuntimeError на петле, Python 3.13 молча возвращает
         # путь. В обоих случаях наружу путь не выходит; ошибку открытия файла

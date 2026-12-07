@@ -99,7 +99,7 @@ def test_decode_request_rejects_bad_requests(raw):
 
 
 def test_successful_call_prints_one_json_line_in_contract_format(workspace):
-    (workspace / "a.txt").write_text("привет\nмир\n", encoding="utf-8")
+    (workspace / "a.txt").write_text("привет\nмир\n", encoding="utf-8", newline="")
     code, lines, payload = call(workspace, "read_file", {"path": "a.txt"})
     assert code == 0
     assert len(lines) == 1
@@ -177,8 +177,8 @@ def test_write_returns_changed_paths_through_runner(workspace):
 
 def test_nested_instructions_arrive_in_extra_instructions_field(workspace):
     (workspace / "a").mkdir()
-    (workspace / "a/AGENTS.md").write_text("правила a", encoding="utf-8")
-    (workspace / "a/x.txt").write_text("x")
+    (workspace / "a/AGENTS.md").write_text("правила a", encoding="utf-8", newline="")
+    (workspace / "a/x.txt").write_text("x", encoding="utf-8", newline="")
     _, _, first = call(workspace, "read_file", {"path": "a/x.txt"})
     _, _, second = call(workspace, "read_file", {"path": "a/x.txt"})
     assert "правила a" in first["extra_instructions"]
@@ -186,9 +186,9 @@ def test_nested_instructions_arrive_in_extra_instructions_field(workspace):
 
 
 def test_internal_calls_work_through_the_runner(workspace):
-    (workspace / "AGENTS.md").write_text("корневые правила", encoding="utf-8")
+    (workspace / "AGENTS.md").write_text("корневые правила", encoding="utf-8", newline="")
     (workspace / "skills/demo").mkdir(parents=True)
-    (workspace / "skills/demo/SKILL.md").write_text("---\ndescription: демо\n---\n")
+    (workspace / "skills/demo/SKILL.md").write_text("---\ndescription: демо\n---\n", encoding="utf-8", newline="")
     _, _, instructions = call(workspace, "get_instructions", {})
     _, _, skills = call(workspace, "get_skills_index", {})
     _, _, reset = call(workspace, "reset_instructions", {})
@@ -199,7 +199,7 @@ def test_internal_calls_work_through_the_runner(workspace):
 
 def test_oversized_output_is_replaced_by_an_error(workspace, monkeypatch):
     monkeypatch.setattr(runner, "MAX_STDOUT_BYTES", 200)
-    (workspace / "a.txt").write_text("я" * 500, encoding="utf-8")
+    (workspace / "a.txt").write_text("я" * 500, encoding="utf-8", newline="")
     code, lines, payload = call(workspace, "read_file", {"path": "a.txt"})
     assert len(lines) == 1 and payload["error_code"] == TOOL_ERROR
     assert code == 1
@@ -212,7 +212,7 @@ def test_encode_result_is_always_a_single_line():
 
 
 def test_full_size_read_stays_below_stdout_guard(workspace):
-    (workspace / "big.txt").write_text('Ёж "x"\n' * 30_000, encoding="utf-8")
+    (workspace / "big.txt").write_text('Ёж "x"\n' * 30_000, encoding="utf-8", newline="")
     _, lines, payload = call(workspace, "read_file", {"path": "big.txt"})
     assert payload["ok"] and len(lines[0].encode()) <= runner.MAX_STDOUT_BYTES
 

@@ -2,8 +2,8 @@
 
 Персональный ассистент: веб, CLI, агент, память и файловое хранилище.
 
-В ветке `participant-4` соединены код участника 1 (`agent_core`) и участника 3
-(`memory`, `storage`, `runtime`, `observability`) из `origin/main`.
+В ветке `nemo-integration` подключены обновления `origin/core`: агент участника 1,
+инструменты участника 2, память и runtime участника 3, веб и CLI участника 4.
 
 ```text
 Веб / CLI → FastAPI + авторизация → очередь tasks → Agent участника 1
@@ -76,6 +76,31 @@ docker compose exec ollama ollama pull qwen2.5:7b-instruct
 Размерность `NEMO_EMBEDDING_DIM` должна соответствовать модели и схеме БД.
 
 Для проверки только интерфейса без агента: `.\nemo serve --backend local`.
+
+## Инструменты и отдельный worker
+
+Ветка `core` добавляет инструменты участника 2: чтение, создание и правку файлов,
+поиск по workspace, запуск команд, инструкции `AGENTS.md` и навыки `SKILL.md`.
+Для них нужен запущенный Docker Desktop и собранный образ:
+
+```powershell
+docker compose --profile build build sandbox-image
+.\nemo serve
+```
+
+Локальная команда `nemo serve` по умолчанию использует `NEMO_ROLE=all`: HTTP и
+агент работают в одном процессе. Без Docker или образа чат остаётся доступен,
+но файловые инструменты и shell не подключаются.
+
+В полном Docker-стеке роли разделены: `web` принимает запросы, а `worker` исполняет
+их через общую БД. Docker-сокет доступен только worker. Напоминания и внешний
+календарь подключаются к агенту в обоих вариантах запуска. На Windows отдельный
+worker также запускается командой `.\.tools\python\python.exe -m api.worker`;
+при раздельном запуске задайте `NEMO_ROLE=web` для веб-процесса.
+
+Рекомендации по одинаковым путям workspace и правам в Linux Compose — в
+[docs/deployment.md](docs/deployment.md). Жёсткие дисковые квоты требуют Linux;
+на Windows действуют программные проверки размера.
 
 ## Облачная модель
 
@@ -155,8 +180,10 @@ CLI сам отправляет их, ждёт задачу и показыва�
   финансовую статистику берите из LiteLLM.
 - При заданном `GITHUB_MCP_TOKEN` подключаются инструменты чтения GitHub участника 1.
 
-Google OAuth и интерфейс интеграций сохранены. Инструментов участника 2 и его
-образа песочницы в подтянутом коде нет; исполнение произвольного кода не подключено.
+Google OAuth и интерфейс интеграций сохранены. Инструменты участника 2 выполняются
+в пользовательской Docker-песочнице: без сети, с ограничениями CPU/памяти и
+доступом только к своему workspace. На сайте ответы отображаются как Markdown,
+а вызовы инструментов — сворачиваемыми строками.
 
 ## База и Docker
 
@@ -175,6 +202,7 @@ Async-драйвер для модулей участника 3 выбирает
 поверх неё вслепую: dev-запуск сам добавляет недостающие таблицы.
 `NEMO_DEV_MODE=false` требует заранее применённых миграций.
 
+Перед первым запуском полного стека соберите `sandbox-image` командой выше.
 Полный локальный Docker-стек: `docker compose --profile local up -d --build`.
 Сервис `memory-migrate` применяет общие миграции до старта `web` и `worker`. Этот вариант
 использует PostgreSQL и отдельные Docker volumes; локальные SQLite-чаты туда
@@ -190,7 +218,7 @@ Async-драйвер для модулей участника 3 выбирает
 .\.tools\python\python.exe -m pytest -q
 .\.tools\python\python.exe -m ruff check .
 node --check api/static/app.js
-node --test tests/frontend-chat.test.cjs
+node --test tests/frontend-chat.test.cjs tests/frontend-markdown.test.cjs
 ```
 
 `tests/test_integrated_stack.py` запускает настоящий агент, память, runtime и API;

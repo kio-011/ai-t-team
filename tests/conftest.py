@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import os
 
 os.environ.setdefault("NEMO_EMBEDDING_DIM", "8")
@@ -22,6 +23,23 @@ from observability.usage import LLMUsage
 from storage.base import Base
 
 _ = storage.models
+
+
+@pytest.fixture
+def symlink_support(tmp_path):
+    """Only skip link tests when the OS denies creating test symlinks."""
+    target = tmp_path / "symlink-capability-target"
+    link = tmp_path / "symlink-capability-link"
+    target.touch()
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        if os.name == "nt" and (exc.winerror == 1314 or exc.errno in (errno.EPERM, errno.EACCES)):
+            pytest.skip("Windows requires Developer Mode or symlink privileges")
+        raise
+    finally:
+        link.unlink(missing_ok=True)
+        target.unlink(missing_ok=True)
 
 Table("users", Base.metadata, Column("id", Uuid, primary_key=True))
 Table("conversations", Base.metadata, Column("id", Uuid, primary_key=True))

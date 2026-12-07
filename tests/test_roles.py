@@ -6,10 +6,12 @@ import asyncio
 import json
 import re
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from agent_core.litellm import LiteLLMClient, LiteLLMConfig
 from api import worker
@@ -19,6 +21,7 @@ from api.integrated import IntegratedGateway
 from memory.config import Settings as MemorySettings
 from runtime.sandbox import DockerSandbox
 from tests.sandbox_fakes import FakeSandbox
+from tests.test_integrated_stack import HEADERS, register, stack, wait_task
 
 USER = "11111111-1111-1111-1111-111111111111"
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,6 +67,81 @@ async def new_task(web, message="Привет"):
         "POST", f"/conversations/{chat['id']}/messages", USER, {"message": message, "source": "web"}
     )
     return chat, task
+
+
+def test_standalone_worker_keeps_reminder_and_calendar_tools(tmp_path, monkeypatch):
+    requests = []
+    due = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+
+    def model(request):
+        payload = json.loads(request.content)
+        requests.append(payload)
+        if len(requests) == 1:
+            message = {"role": "assistant", "tool_calls": [
+                tool_call("reminder", "reminders_create", {"text": "После обновления core", "due_at": due, "timezone": "Europe/Moscow"}),
+                tool_call("calendar", "external_calendar_list_events", {})]}
+        else:
+            tool_results = [json.loads(m["content"]) for m in payload["messages"] if m["role"] == "tool"]
+            assert tool_results[0]["data"]["text"] == "После обновления core"
+            assert tool_results[1]["error"]["code"] == "calendar_not_configured"
+            message = {"role": "assistant", "content": "Напоминание создано"}
+        return httpx.Response(200, json={"model": "integration-model", "choices": [{"message": message}]})
+
+    app, web, engine = stack(tmp_path, monkeypatch, model)
+    web.settings.role = "web"
+    agent, agent_engine = make_gateway(tmp_path, "worker", model,
+        sandbox=FakeSandbox(tmp_path / "workspaces", healthy=False))
+    with TestClient(app, headers=HEADERS) as client:
+        register(client)
+        chat = client.post("/api/v1/conversations", json={}).json()["id"]
+        task = client.post(f"/api/v1/conversations/{chat}/messages", json={"message": "Напомни мне завтра"}).json()
+        client.portal.call(agent.start)
+        try:
+            assert wait_task(client, task["task_id"])["status"] == "completed"
+            assert client.get("/api/v1/reminders").json()[0]["text"] == "После обновления core"
+            names = {t["function"]["name"] for t in requests[0]["tools"]}
+            assert {"reminders_create", "reminders_list", "reminders_cancel", "external_calendar_list_events"} <= names
+        finally:
+            client.portal.call(agent.close)
+    engine.dispose()
+    agent_engine.dispose()
+
+
+async def test_worker_closes_gateway_when_start_fails():
+    closed = []
+
+    class BrokenGateway:
+        async def start(self):
+            raise RuntimeError("startup failed")
+
+        async def close(self):
+            closed.append(True)
+
+    with pytest.raises(RuntimeError, match="startup failed"):
+        await worker.serve(BrokenGateway(), asyncio.Event())
+    assert closed == [True]
+
+
+async def test_worker_uses_signal_fallback_on_windows(monkeypatch):
+    calls = []
+    loop = asyncio.get_running_loop()
+
+    def unavailable(*args):
+        raise NotImplementedError
+
+    def signal_handler(name, handler):
+        calls.append((name, handler))
+        return "previous-handler"
+
+    async def run(settings, stop):
+        calls[0][1](None, None)
+        await asyncio.wait_for(stop.wait(), 1)
+
+    monkeypatch.setattr(loop, "add_signal_handler", unavailable)
+    monkeypatch.setattr(worker.signal, "signal", signal_handler)
+    monkeypatch.setattr(worker, "run", run)
+    await worker._main(Settings())
+    assert [handler for _, handler in calls[-2:]] == ["previous-handler", "previous-handler"]
 
 
 async def wait_for(web, task_id, statuses, timeout=8.0):

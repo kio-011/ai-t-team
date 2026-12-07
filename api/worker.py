@@ -45,9 +45,9 @@ def configure_logging() -> None:
 
 async def serve(gateway, stop: asyncio.Event) -> None:
     """Запускает worker шлюза и ждёт сигнала остановки."""
-    await gateway.start()
-    log.info('{"service":"nemo-worker","event":"started"}')
     try:
+        await gateway.start()
+        log.info('{"service":"nemo-worker","event":"started"}')
         await stop.wait()
     finally:
         log.info('{"service":"nemo-worker","event":"stopping"}')
@@ -93,9 +93,23 @@ async def check(settings: Settings) -> bool:
 async def _main(settings: Settings) -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
+    installed = []
     for name in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(name, stop.set)
-    await run(settings, stop)
+        try:
+            loop.add_signal_handler(name, stop.set)
+        except NotImplementedError:  # Windows ProactorEventLoop
+            previous = signal.signal(name, lambda *_: loop.call_soon_threadsafe(stop.set))
+            installed.append((name, previous, False))
+        else:
+            installed.append((name, None, True))
+    try:
+        await run(settings, stop)
+    finally:
+        for name, previous, native in installed:
+            if native:
+                loop.remove_signal_handler(name)
+            else:
+                signal.signal(name, previous)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

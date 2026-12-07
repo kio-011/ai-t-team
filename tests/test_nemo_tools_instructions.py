@@ -41,7 +41,7 @@ def make_ctx(workspace, task_id="task-1", **overrides) -> ToolContext:
 def put(root, relative, text):
     target = root / relative
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8")
+    target.write_text(text, encoding="utf-8", newline="")
     return target
 
 
@@ -75,6 +75,7 @@ def test_get_instructions_returns_root_file_and_lists_nested(workspace):
     assert "ближайший" in result.metadata["priority"]
 
 
+@pytest.mark.usefixtures("symlink_support")
 def test_get_instructions_ignores_empty_and_hidden_and_linked(workspace, tmp_path):
     put(workspace, "AGENTS.md", "   \n")
     put(workspace, ".git/AGENTS.md", "скрытый")
@@ -87,9 +88,10 @@ def test_get_instructions_ignores_empty_and_hidden_and_linked(workspace, tmp_pat
     assert result.metadata["nested"] == []
 
 
+@pytest.mark.usefixtures("symlink_support")
 def test_get_instructions_ignores_symlinked_root_file_pointing_outside(workspace, tmp_path):
     secret = tmp_path / "secret.md"
-    secret.write_text("секрет")
+    secret.write_text("секрет", encoding="utf-8", newline="")
     (workspace / "AGENTS.md").symlink_to(secret)
     result = get_instructions({}, make_ctx(workspace))
     assert result.content == ""
@@ -148,7 +150,7 @@ def test_changed_agents_file_is_shown_again(workspace):
     agents = put(workspace, "a/AGENTS.md", "версия 1")
     put(workspace, "a/x.txt", "x")
     assert "версия 1" in read(workspace, "a/x.txt").extra_instructions
-    agents.write_text("версия 22", encoding="utf-8")
+    agents.write_text("версия 22", encoding="utf-8", newline="")
     again = read(workspace, "a/x.txt").extra_instructions
     assert again and "версия 22" in again
 
@@ -195,9 +197,10 @@ def test_other_tools_are_not_wrapped(workspace):
     assert registry.HANDLERS["search_text"]({"query": "needle"}, ctx).extra_instructions is None
 
 
+@pytest.mark.usefixtures("symlink_support")
 def test_nested_symlinked_agents_file_outside_workspace_is_ignored(workspace, tmp_path):
     secret = tmp_path / "secret.md"
-    secret.write_text("секрет")
+    secret.write_text("секрет", encoding="utf-8", newline="")
     (workspace / "a").mkdir()
     (workspace / "a/AGENTS.md").symlink_to(secret)
     put(workspace, "a/x.txt", "x")
@@ -263,7 +266,7 @@ def test_weird_task_ids_cannot_escape_state_dir(workspace, state):
 
 def test_corrupt_state_is_treated_as_empty(workspace, state):
     state.mkdir()
-    (state / "task-1.json").write_text("{не json")
+    (state / "task-1.json").write_text("{не json", encoding="utf-8", newline="")
     put(workspace, "a/AGENTS.md", "x")
     put(workspace, "a/x.txt", "x")
     assert read(workspace, "a/x.txt").extra_instructions
@@ -271,7 +274,7 @@ def test_corrupt_state_is_treated_as_empty(workspace, state):
 
 def test_unwritable_state_dir_does_not_break_tools(workspace, tmp_path, monkeypatch):
     blocker = tmp_path / "blocker"
-    blocker.write_text("файл вместо каталога")
+    blocker.write_text("файл вместо каталога", encoding="utf-8", newline="")
     monkeypatch.setenv("NEMO_STATE_DIR", str(blocker / "sub"))
     put(workspace, "a/AGENTS.md", "x")
     put(workspace, "a/x.txt", "x")
