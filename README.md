@@ -77,6 +77,52 @@ docker compose exec ollama ollama pull qwen2.5:7b-instruct
 
 Для проверки только интерфейса без агента: `.\nemo serve --backend local`.
 
+## Облачная модель
+
+Облачный вариант использует ту же цепочку агента через LiteLLM. Веса модели на
+компьютер скачивать не требуется. Нужны доступ к API провайдера и его API-ключ.
+Пример для OpenAI; URL и модель можно заменить на другой OpenAI-совместимый API:
+
+```dotenv
+LITELLM_CONFIG=config/litellm.cloud.yaml
+LITELLM_CHAT_MODEL=cloud
+LITELLM_BASE_URL=http://127.0.0.1:4000/v1
+LITELLM_MASTER_KEY=sk-nemo-dev
+LITELLM_API_KEY=sk-nemo-dev
+CLOUD_LLM_MODEL=openai/gpt-4.1-mini
+CLOUD_LLM_BASE_URL=https://api.openai.com/v1
+CLOUD_LLM_API_KEY=ваш_API_ключ_провайдера
+LITELLM_EMBEDDING_MODEL=
+```
+
+Скопируйте `.env.example` в `.env`, если этого файла ещё нет, и измените значения
+в `.env`. `CLOUD_LLM_API_KEY` — ключ провайдера, а `LITELLM_API_KEY` — ключ вашего
+локального прокси, совпадающий с `LITELLM_MASTER_KEY`. Они используются на разных
+участках цепочки. Ключ провайдера остаётся на сервере, браузер его не получает.
+У выбранной модели должна быть поддержка function/tool calling для инструментов
+агента. В облачном конфиге нет embedding-модели; оставьте её поле пустым для поиска
+по подстроке.
+
+После запуска Docker Desktop:
+
+```powershell
+docker compose up -d postgres litellm
+```
+
+Затем перезапустите `nemo serve` (сначала `Ctrl+C` в его терминале). Если весь
+backend запущен в Docker, примените настройки через
+`docker compose up -d --build app`. Для нового сообщения будет использована
+выбранная облачная модель; история чатов в прежней базе сохраняется.
+Ollama в этом режиме не требуется. Если она уже была запущена, её можно остановить:
+`docker compose --profile local stop ollama`.
+
+Для возврата к локальной Qwen установите `LITELLM_CONFIG=config/litellm.yaml`,
+`LITELLM_CHAT_MODEL=qwen2.5:7b-instruct`, запустите профиль `local` и перезапустите
+прокси/backend. При смене режима используйте ту же базу, чтобы видеть свои чаты.
+
+Схема конфигурации: [LiteLLM YAML](https://docs.litellm.ai/docs/proxy/configs),
+[OpenAI-совместимые API](https://docs.litellm.ai/docs/providers/openai_compatible).
+
 ## Чат из терминала
 
 В вебе откройте настройки и получите одноразовый код подключения CLI.
