@@ -26,6 +26,7 @@ from integrations.agent_bridge import (
     active_context,
     call_context,
 )
+from integrations.sandbox_tools import SandboxInstructionLoader, register_sandbox_tools
 from memory.config import Settings as MemorySettings
 from memory.service import MemoryService
 from observability.usage import DbUsageRecorder
@@ -77,8 +78,11 @@ class IntegratedGateway:
             {"type": "object", "properties": {"content": {"type": "string", "minLength": 1, "maxLength": 4000}},
              "required": ["content"], "additionalProperties": False}, self._remember))
         self.github = None
+        self.instructions = SandboxInstructionLoader(self.runtime)
         self.agent = Agent(self.llm, ToolExecutor(self.registry), memory=AgentMemory(self.memory),
-                           context_manager=AgentContext(self.memory))
+                           context_manager=AgentContext(self.memory,
+                               on_compacted=self.instructions.on_compacted),
+                           instructions=self.instructions)
         self.worker_id = str(uuid4())
         self.running = {}
         self.worker = None
@@ -91,6 +95,11 @@ class IntegratedGateway:
         if os.getenv("GITHUB_MCP_TOKEN", "").strip():
             self.github = github_mcp_client(self.http)
             await register_github_tools(self.github, self.registry)
+        if await self.runtime.sandbox.health():
+            register_sandbox_tools(self.registry, self.runtime, loader=self.instructions)
+        else:
+            self.instructions.enabled = False
+            log.warning("Песочница недоступна: файловые инструменты и shell отключены")
         self.worker = asyncio.create_task(self._worker(), name="nemo-worker")
 
     async def _remember(self, arguments, context):
@@ -305,6 +314,7 @@ class IntegratedGateway:
                     if lease and lease.task_id == str(task.id):
                         await self.runtime.cancel(str(task.user_id))
             active_context.reset(token)
+            self.instructions.forget(str(task.id))
             async with self.db.session() as db:
                 await db.execute(update(Task).where(Task.id == task.id, Task.worker_id == self.worker_id,
                     Task.status == "running").values(status=status, content=content, error=error,

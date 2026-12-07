@@ -122,8 +122,9 @@ class AgentMemory:
 
 
 class AgentContext:
-    def __init__(self, service, system_prompt="Ты — Nemo, персональный ассистент. Отвечай на языке пользователя."):
-        self.service, self.system_prompt = service, system_prompt
+    def __init__(self, service, system_prompt="Ты — Nemo, персональный ассистент. Отвечай на языке пользователя.",
+                 on_compacted=None):
+        self.service, self.system_prompt, self.on_compacted = service, system_prompt, on_compacted
 
     async def prepare(self, request, context):
         context.check_cancelled()
@@ -133,5 +134,7 @@ class AgentContext:
         if bundle.needs_compaction:
             await self.service.compactor.maybe_compact(context.conversation_id, context=call_context(context))
             context.check_cancelled()
+            if self.on_compacted:
+                await self.on_compacted(context)
             bundle = await self.service.context.build_context(context.conversation_id, system_prompt=instructions)
         return tuple(core_message(message) for message in bundle.messages)
