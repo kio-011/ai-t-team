@@ -32,6 +32,11 @@ x-nemo-app: &nemo-app
     NEMO_SANDBOX_USER: ${NEMO_SANDBOX_USER:-10001:10001}
     NEMO_SANDBOX_IMAGE: nemo-sandbox:latest
     NEMO_SANDBOX_RUNNER_COMMAND: python -P -m nemo_tools.runner
+    # Трассировка OpenTelemetry: спаны уходят в коллектор, оттуда в Jaeger (http://127.0.0.1:16686).
+    NEMO_OTEL_ENABLED: "true"
+    NEMO_OTEL_ENDPOINT: http://otel-collector:4318/v1/traces
+    # Веб-поиск (инструмент web_search в worker): SearXNG, при сбое Tavily (ключ TAVILY_API_KEY в .env).
+    NEMO_SEARXNG_URL: http://searxng:8080
   volumes:
     - ${NEMO_WORKSPACES_PATH:-/srv/nemo/workspaces}:${NEMO_WORKSPACES_PATH:-/srv/nemo/workspaces}
   depends_on:
@@ -64,6 +69,18 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
+  # SearXNG: метапоисковик для инструмента web_search. Порты не публикуются: доступен только
+  # из сети compose (worker обращается по http://searxng:8080).
+  searxng:
+    image: searxng/searxng:latest
+    container_name: nemo-searxng
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-nemo-local-searxng-secret-change-me}
+    volumes:
+      - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    restart: unless-stopped
+    logging: *default-logging
+
   # LiteLLM Proxy - единая точка вызовов моделей (конфигурация П1).
   litellm:
     image: ghcr.io/berriai/litellm:main-stable
@@ -77,6 +94,10 @@ services:
       # Своя база LiteLLM (создаётся deploy/postgres/init.sql), не база приложения.
       DATABASE_URL: postgresql://${POSTGRES_USER:-nemo}:${POSTGRES_PASSWORD:-nemo}@postgres:5432/litellm
       OLLAMA_HOST: ${OLLAMA_HOST:-http://ollama:11434}
+      # Спаны шлюза (callback otel в config/litellm*.yaml) идут в тот же коллектор.
+      OTEL_EXPORTER: otlp_http
+      OTEL_ENDPOINT: http://otel-collector:4318/v1/traces
+      OTEL_SERVICE_NAME: litellm
     volumes:
       - ./${LITELLM_CONFIG:-config/litellm.yaml}:/app/config.yaml:ro
     ports:
@@ -132,6 +153,7 @@ services:
     environment:
       <<: *nemo-app-env
       NEMO_ROLE: web
+      NEMO_SERVICE_NAME: nemo-web
     ports:
       - "127.0.0.1:8000:8000"
 
@@ -143,6 +165,7 @@ services:
     environment:
       <<: *nemo-app-env
       NEMO_ROLE: worker
+      NEMO_SERVICE_NAME: nemo-worker
     volumes:
       - ${NEMO_WORKSPACES_PATH:-/srv/nemo/workspaces}:${NEMO_WORKSPACES_PATH:-/srv/nemo/workspaces}
       - /var/run/docker.sock:/var/run/docker.sock

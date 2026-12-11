@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.types import TypeDecorator
 
 # Размерность embedding-модели фиксируется на уровне схемы.
-# Менять только вместе с миграцией pgvector (см. docs/contract-p3.md).
+# Менять только вместе с миграцией pgvector (см. docs/db-schema.md).
 EMBEDDING_DIM = int(os.getenv("NEMO_EMBEDDING_DIM", "768"))
 
 JSONType = JSON().with_variant(JSONB(), "postgresql")

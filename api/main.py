@@ -8,7 +8,7 @@ import re
 import secrets
 import time
 from collections import defaultdict, deque
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlencode
@@ -22,6 +22,13 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
+
+from observability.tracing import (
+    current_traceparent,
+    mark_span_error,
+    set_span_attributes,
+    span_from_traceparent,
+)
 
 from . import user_services
 from .config import Settings
@@ -122,7 +129,28 @@ def create_app(settings: Settings | None = None, gateway=None):
     async def request_context(request, call_next):
         request.state.request_id = uid()
         incoming_trace = request.headers.get("traceparent", "")
-        request.state.traceparent = incoming_trace if re.fullmatch(r"00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]", incoming_trace) else "00-" + secrets.token_hex(16) + "-" + secrets.token_hex(8) + "-01"
+        valid_trace = incoming_trace if re.fullmatch(r"00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]", incoming_trace) else None
+        # Спан http.request: родитель - входящий traceparent. Проверки здоровья не трассируем.
+        health = request.url.path.endswith("/health")
+        scope = nullcontext() if health else span_from_traceparent(
+            "http.request", valid_trace, {"http.method": request.method, "http.target": request.url.path},
+        )
+        with scope as http_span:
+            # Строка traceparent для worker берётся из реального спана: trace_id в логах совпадает с Jaeger.
+            request.state.traceparent = (
+                current_traceparent() or valid_trace
+                or "00-" + secrets.token_hex(16) + "-" + secrets.token_hex(8) + "-01"
+            )
+            response = await handle_request(request, call_next)
+            route = request.scope.get("route")
+            set_span_attributes(
+                http_span, **{"http.route": route.path if route else "static", "http.status_code": response.status_code},
+            )
+            if response.status_code >= 500:
+                mark_span_error(http_span, f"http_{response.status_code}")
+            return response
+
+    async def handle_request(request, call_next):
         start = time.monotonic()
         if request.url.path.startswith(PREFIX) and request.method not in ("GET", "HEAD", "OPTIONS"):
             # A custom header prevents cross-origin form CSRF. No permissive CORS is enabled.

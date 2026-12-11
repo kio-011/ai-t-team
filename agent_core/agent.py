@@ -7,6 +7,8 @@ import logging
 from collections.abc import Collection
 from dataclasses import asdict
 
+from observability.tracing import span
+
 from .contracts import AgentRequest, AgentResult, ErrorInfo, ExecutionContext, JsonValue, Message
 from .errors import AgentError
 from .interfaces import (
@@ -117,53 +119,54 @@ class Agent:
         turn = [user_message]
 
         for iteration in range(1, self._max_iterations + 1):
-            context.check_cancelled()
-            instructions = (
-                tuple(await self._instructions.load(context)) if self._instructions is not None else ()
-            )
-            context.check_cancelled()
-            prepared = await self._context_manager.prepare(
-                ContextInput(
-                    history=history,
-                    turn=tuple(turn),
-                    memories=memories,
-                    instructions=instructions,
-                    model=self._llm.chat_model,
-                    tools=tools,
-                ),
-                context,
-            )
-            context.check_cancelled()
-            completion = await self._llm.complete(
-                prepared, tools=tools, traceparent=context.traceparent,
-            )
-            context.check_cancelled()
-
-            message = completion.message
-            if message.role != "assistant" or (message.content is None and not message.tool_calls):
-                raise AgentError("llm_invalid_response", "От модели ожидался ответ ассистента.")
-            self._emit(
-                "completion", context, iteration=iteration, model=completion.model,
-                usage=asdict(completion.usage) if completion.usage is not None else None,
-            )
-            if not message.tool_calls:
+            with span("agent.iteration", {"iteration": iteration}):
                 context.check_cancelled()
-                await self._memory.append(context, (message,))
-                return AgentResult("completed", content=message.content)
+                instructions = (
+                    tuple(await self._instructions.load(context)) if self._instructions is not None else ()
+                )
+                context.check_cancelled()
+                prepared = await self._context_manager.prepare(
+                    ContextInput(
+                        history=history,
+                        turn=tuple(turn),
+                        memories=memories,
+                        instructions=instructions,
+                        model=self._llm.chat_model,
+                        tools=tools,
+                    ),
+                    context,
+                )
+                context.check_cancelled()
+                completion = await self._llm.complete(
+                    prepared, tools=tools, traceparent=context.traceparent,
+                )
+                context.check_cancelled()
 
-            if iteration == self._max_iterations:
-                break
-            replies = await self._executor.execute_many(
-                message.tool_calls, context, allowed_names=allowed,
-            )
-            context.check_cancelled()
-            batch = (message, *replies)
-            await self._memory.append(context, batch)
-            turn.extend(batch)
-            self._emit(
-                "tools_completed", context, iteration=iteration,
-                tool_call_ids=[call.id for call in message.tool_calls],
-            )
+                message = completion.message
+                if message.role != "assistant" or (message.content is None and not message.tool_calls):
+                    raise AgentError("llm_invalid_response", "От модели ожидался ответ ассистента.")
+                self._emit(
+                    "completion", context, iteration=iteration, model=completion.model,
+                    usage=asdict(completion.usage) if completion.usage is not None else None,
+                )
+                if not message.tool_calls:
+                    context.check_cancelled()
+                    await self._memory.append(context, (message,))
+                    return AgentResult("completed", content=message.content)
+
+                if iteration == self._max_iterations:
+                    break
+                replies = await self._executor.execute_many(
+                    message.tool_calls, context, allowed_names=allowed,
+                )
+                context.check_cancelled()
+                batch = (message, *replies)
+                await self._memory.append(context, batch)
+                turn.extend(batch)
+                self._emit(
+                    "tools_completed", context, iteration=iteration,
+                    tool_call_ids=[call.id for call in message.tool_calls],
+                )
 
         raise AgentError("iteration_limit", "Достигнут лимит запросов к модели.")
 

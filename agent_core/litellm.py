@@ -13,6 +13,8 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 
+from observability.tracing import current_traceparent, set_span_attributes, span
+
 from .contracts import JsonObject, Message, ToolCall, ToolDefinition
 from .errors import AgentError, AsyncTimeoutError
 from .interfaces import Completion, EmbeddingResult, TokenUsage
@@ -270,21 +272,27 @@ class LiteLLMClient:
             ]
             payload["tool_choice"] = "auto"
 
-        body = await self._post("/chat/completions", payload, traceparent)
-        choices = body.get("choices")
-        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-            raise _invalid_response("LiteLLM не вернул вариант ответа.")
-        choice = choices[0]
-        finish_reason = choice.get("finish_reason")
-        if finish_reason is not None and not isinstance(finish_reason, str):
-            raise _invalid_response("LiteLLM вернул некорректную причину завершения.")
-        if finish_reason in ("length", "content_filter"):
-            raise LiteLLMError("llm_incomplete", f"LiteLLM прервал генерацию ({finish_reason}).")
-        message = _assistant_message(choice.get("message"))
-        if finish_reason == "tool_calls" and not message.tool_calls:
-            raise _invalid_response("LiteLLM завершил ответ с признаком вызовов без списка инструментов.")
-        model, usage = _model_and_usage(body, self.chat_model)
-        return Completion(message, model, usage, finish_reason)
+        with span("llm.call", {"llm.operation": "chat", "llm.model": self.chat_model}) as llm_span:
+            body = await self._post("/chat/completions", payload, traceparent)
+            choices = body.get("choices")
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                raise _invalid_response("LiteLLM не вернул вариант ответа.")
+            choice = choices[0]
+            finish_reason = choice.get("finish_reason")
+            if finish_reason is not None and not isinstance(finish_reason, str):
+                raise _invalid_response("LiteLLM вернул некорректную причину завершения.")
+            if finish_reason in ("length", "content_filter"):
+                raise LiteLLMError("llm_incomplete", f"LiteLLM прервал генерацию ({finish_reason}).")
+            message = _assistant_message(choice.get("message"))
+            if finish_reason == "tool_calls" and not message.tool_calls:
+                raise _invalid_response("LiteLLM завершил ответ с признаком вызовов без списка инструментов.")
+            model, usage = _model_and_usage(body, self.chat_model)
+            set_span_attributes(
+                llm_span, **{"llm.finish_reason": finish_reason,
+                "llm.prompt_tokens": usage.prompt_tokens if usage else None,
+                "llm.completion_tokens": usage.completion_tokens if usage else None},
+            )
+            return Completion(message, model, usage, finish_reason)
 
     async def embed(
         self, inputs: Sequence[str], *, traceparent: str | None = None,
@@ -295,10 +303,11 @@ class LiteLLMClient:
         texts = [inputs] if isinstance(inputs, str) else list(inputs)
         if not texts or any(not isinstance(text, str) or not text for text in texts):
             raise LiteLLMError("invalid_embedding_input", "Передайте непустые строки для embeddings.")
-        body = await self._post("/embeddings", {"model": alias, "input": texts}, traceparent)
-        vectors = _embeddings(body, len(texts))
-        model, usage = _model_and_usage(body, alias)
-        return EmbeddingResult(vectors, model, usage)
+        with span("llm.call", {"llm.operation": "embedding", "llm.model": alias, "llm.inputs": len(texts)}):
+            body = await self._post("/embeddings", {"model": alias, "input": texts}, traceparent)
+            vectors = _embeddings(body, len(texts))
+            model, usage = _model_and_usage(body, alias)
+            return EmbeddingResult(vectors, model, usage)
 
     async def _post(
         self, path: str, payload: JsonObject, traceparent: str | None,
@@ -306,8 +315,11 @@ class LiteLLMClient:
         headers = {"Accept": "application/json"}
         if self._config.api_key:
             headers["Authorization"] = f"Bearer {self._config.api_key}"
-        if traceparent:
-            headers["traceparent"] = traceparent
+        # Внутри спана llm.call отдаём шлюзу traceparent текущего спана: тогда спаны LiteLLM
+        # вкладываются в llm.call. Без трассировки остаётся исходная строка задачи.
+        propagated = current_traceparent() or traceparent
+        if propagated:
+            headers["traceparent"] = propagated
 
         timeout = self._config.timeout
         attempt = 0

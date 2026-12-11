@@ -247,6 +247,5 @@ node --test tests/frontend-chat.test.cjs tests/frontend-markdown.test.cjs
 отмена, инструменты, порядок задач и перенос старых данных. Проверки PostgreSQL
 и Docker требуют отдельного окружения.
 
-Первоначальные описания частей: [участник 3](docs/participant3-overview.md),
-[участник 4](docs/participant4-overview.md). Их инструкции про раздельные сервисы
-и bootstrap относятся к состоянию до интеграции; текущий запуск описан выше.
+Дополнительные документы: [развёртывание](docs/deployment.md), [тесты](docs/testing.md),
+[схема БД](docs/db-schema.md), [протокол запуска инструментов в песочнице](docs/tool-runner.md).

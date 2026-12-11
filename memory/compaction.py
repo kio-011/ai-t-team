@@ -16,6 +16,7 @@ from memory.repository import ShortTermMemory
 from memory.schemas import CallContext, CompactionResult, Message
 from memory.snapshots import SnapshotStore
 from memory.tokens import DEFAULT_TOKEN_COUNTER, TokenCounter
+from observability.tracing import set_span_attributes, span
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,26 @@ class Compactor:
         )
 
     async def compact(
+        self,
+        conversation_id: str,
+        *,
+        keep_turns: int | None = None,
+        cancellation: CancellationToken | None = None,
+        context: CallContext | None = None,
+        force: bool = False,
+    ) -> CompactionResult | None:
+        with span("memory.compact", {"force": force}) as compact_span:
+            result = await self._compact(
+                conversation_id,
+                keep_turns=keep_turns,
+                cancellation=cancellation,
+                context=context,
+                force=force,
+            )
+            set_span_attributes(compact_span, **{"memory.compacted": result is not None})
+            return result
+
+    async def _compact(
         self,
         conversation_id: str,
         *,

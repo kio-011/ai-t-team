@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from memory.llm import EmbeddingClient
 from memory.repository import as_uuid
 from memory.schemas import CallContext, MemoryHit, MemoryRecord
+from observability.tracing import set_span_attributes, span
 from storage.models import MemoryRow
 
 
@@ -118,6 +119,22 @@ class LongTermMemory:
         return _row_to_record(row)
 
     async def search(
+        self,
+        *,
+        user_id: str,
+        query: str,
+        limit: int = 5,
+        min_score: float | None = None,
+        context: CallContext | None = None,
+    ) -> list[MemoryHit]:
+        with span("memory.search", {"memory.limit": limit}) as search_span:
+            hits = await self._search(
+                user_id=user_id, query=query, limit=limit, min_score=min_score, context=context
+            )
+            set_span_attributes(search_span, **{"memory.hits": len(hits)})
+            return hits
+
+    async def _search(
         self,
         *,
         user_id: str,

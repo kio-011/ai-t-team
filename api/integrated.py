@@ -30,8 +30,10 @@ from integrations.agent_bridge import (
 )
 from integrations.participant4_tools import register_application_tools
 from integrations.sandbox_tools import SandboxInstructionLoader, register_sandbox_tools
+from integrations.web_search import register_web_search
 from memory.config import Settings as MemorySettings
 from memory.service import MemoryService
+from observability.tracing import mark_span_error, set_span_attributes, span_from_traceparent
 from observability.usage import DbUsageRecorder
 from runtime.errors import RuntimeFailure
 from runtime.service import RuntimeService
@@ -80,6 +82,7 @@ class IntegratedGateway:
         self.registry = ToolRegistry()
         if settings.role != "web":
             register_application_tools(self.registry, sessions, settings)
+            register_web_search(self.registry, self.http)
         self.registry.register(ToolDefinition("memory_remember", "Сохранить факт по просьбе пользователя",
             {"type": "object", "properties": {"content": {"type": "string", "minLength": 1, "maxLength": 4000}},
              "required": ["content"], "additionalProperties": False}, self._remember))
@@ -401,7 +404,15 @@ class IntegratedGateway:
         input_token = active_input.set({"attachments": task.attachments or [], "user_content": task.message})
         status, content, error = "failed", None, "Не удалось выполнить задачу"
         try:
-            result = await asyncio.wait_for(self.agent.run(request, cancel_event=signal), timeout=300)
+            # Спан task.run продолжает трассу web: родитель берётся из traceparent задачи.
+            with span_from_traceparent(
+                "task.run", task.traceparent,
+                {"task_id": str(task.id), "user_id": str(task.user_id), "source": task.source},
+            ) as task_span:
+                result = await asyncio.wait_for(self.agent.run(request, cancel_event=signal), timeout=300)
+                set_span_attributes(task_span, status=result.status)
+                if result.status == "failed":
+                    mark_span_error(task_span, result.error.code if result.error else "failed")
             status, content = result.status, result.content
             error = result.error.message if result.error else None
         except asyncio.CancelledError:

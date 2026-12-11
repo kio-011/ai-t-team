@@ -16,6 +16,8 @@ from jsonschema.validators import validator_for
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
+from observability.tracing import mark_span_error, set_span_attributes, span
+
 from .contracts import (
     ErrorInfo,
     ExecutionContext,
@@ -162,7 +164,11 @@ class ToolExecutor:
         """Выполнить один вызов и сформировать сообщение tool для модели."""
         context.check_cancelled()
         available = None if allowed_names is None else frozenset(allowed_names)
-        result = await self._execute(call, context, available)
+        with span(f"tool.{call.name[:64]}", {"tool.name": call.name[:64]}) as tool_span:
+            result = await self._execute(call, context, available)
+            set_span_attributes(tool_span, **{"tool.ok": result.error is None})
+            if result.error is not None:
+                mark_span_error(tool_span, result.error.code)
         try:
             content = _result_json(result).encode("utf-8")
         except (TypeError, ValueError, RecursionError):

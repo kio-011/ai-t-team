@@ -1,0 +1,19 @@
+# Настройки SearXNG для инструмента web_search (используется только внутри сети compose).
+# Секрет задаётся переменной SEARXNG_SECRET (см. docker-compose.yml).
+use_default_settings: true
+general:
+  instance_name: "nemo-search"
+server:
+  secret_key: "overridden-by-SEARXNG_SECRET"
+  limiter: false
+  image_proxy: false
+  bind_address: "0.0.0.0"
+  port: 8080
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json
+outgoing:
+  request_timeout: 6.0
+  max_request_timeout: 10.0

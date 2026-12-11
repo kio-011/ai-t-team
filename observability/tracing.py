@@ -20,10 +20,13 @@ try:  # pragma: no cover - зависит от окружения
     from opentelemetry.sdk.resources import Resource
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import BatchSpanProcessor
+    from opentelemetry.trace import Status, StatusCode
+    from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
     _OTEL_AVAILABLE = True
 except ImportError:  # pragma: no cover
     trace = None  # type: ignore[assignment]
+    Status = StatusCode = TraceContextTextMapPropagator = None  # type: ignore[assignment]
     _OTEL_AVAILABLE = False
 
 _TRACER = None
@@ -80,6 +83,44 @@ def span(name: str, attributes: dict[str, Any] | None = None) -> Iterator[Any]:
         return
     with tracer.start_as_current_span(name, attributes=attributes or {}) as current:
         yield current
+
+
+@contextmanager
+def span_from_traceparent(
+    name: str,
+    traceparent: str | None,
+    attributes: dict[str, Any] | None = None,
+) -> Iterator[Any]:
+    """Спан, дочерний к удалённому родителю из строки W3C traceparent.
+
+    Так worker продолжает трассу, начатую в web: строка traceparent хранится в задаче.
+    Без корректного traceparent создаётся корневой спан, без OTel - no-op.
+    """
+    tracer = get_tracer()
+    if tracer is None:
+        yield None
+        return
+    parent = None
+    if parse_traceparent(traceparent):
+        parent = TraceContextTextMapPropagator().extract({"traceparent": traceparent.strip().lower()})
+    with tracer.start_as_current_span(name, context=parent, attributes=attributes or {}) as current:
+        yield current
+
+
+def set_span_attributes(current: Any, **attributes: Any) -> None:
+    """Безопасно записывает атрибуты в спан (None и no-op спан допустимы)."""
+    if current is None:
+        return
+    for key, value in attributes.items():
+        if value is not None:
+            current.set_attribute(key, value if isinstance(value, bool | int | float) else str(value))
+
+
+def mark_span_error(current: Any, description: str) -> None:
+    """Помечает спан ошибкой без исключения (код ошибки, не текст пользователя)."""
+    if current is None or Status is None:
+        return
+    current.set_status(Status(StatusCode.ERROR, description))
 
 
 def current_traceparent() -> str | None:
