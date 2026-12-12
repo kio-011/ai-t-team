@@ -641,10 +641,16 @@ async function loadSettings() {
   $("google-status").textContent = integrations.google.connected ? "Календарь подключён" : integrations.google.configured ? "Календарь не подключён" : "Администратор ещё не настроил подключение Google Calendar";
   $("google-connect").hidden = integrations.google.connected; $("google-connect").disabled = !integrations.google.configured;
   $("google-disconnect").hidden = !integrations.google.connected;
+  const github = integrations.github;
+  $("github-status").textContent = github.connected ? "GitHub подключён: " + github.login : github.configured ? "GitHub не подключён" : "Администратор ещё не настроил хранение токенов";
+  $("github-form").hidden = github.connected || !github.configured; $("github-hint").hidden = github.connected || !github.configured;
+  $("github-disconnect").hidden = !github.connected;
   $("external-load").disabled = !integrations.external_calendar.configured;
   if (!integrations.external_calendar.configured) empty($("external-events"), "Источник расписания ещё не настроен.");
 }
 $("google-connect").onclick = handle(async () => { const result = await api("/integrations/google/connect", { method: "POST" }); const target = new URL(result.url); if (target.origin !== "https://accounts.google.com") throw new Error("Некорректный адрес подключения"); location.assign(target.href); });
+$("github-form").onsubmit = handle(async (event) => { event.preventDefault(); const input = $("github-token"); try { await api("/integrations/github", { method: "POST", body: { token: input.value.trim() } }); toast("GitHub подключён"); } finally { input.value = ""; } await loadSettings(); });
+$("github-disconnect").onclick = handle(async () => { await api("/integrations/github", { method: "DELETE" }); toast("GitHub отключён. Токен можно отозвать и на стороне GitHub"); await loadSettings(); });
 $("google-disconnect").onclick = handle(async () => { await api("/integrations/google", { method: "DELETE" }); toast("Календарь отключён"); await loadSettings(); });
 $("external-load").onclick = handle(async () => { const data = await api("/external-calendar/events"); const container = $("external-events"); container.replaceChildren(); if (!data.events.length) empty(container, "Событий нет."); for (const event of data.events) container.append(record(event.title, [event.starts_at, event.location].filter(Boolean).join(" · "))); });
 setInterval(async () => {

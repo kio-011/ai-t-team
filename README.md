@@ -15,6 +15,19 @@
 `integrations/agent_bridge.py` связывают их с агентом. Один аккаунт и одна база
 обеспечивают общие чаты для веба и CLI.
 
+## Настройка ключей
+
+Все настройки хранятся в одном файле `.env`. Скрипт создаёт его, генерирует секреты и
+определяет пути, а затем проверяет ключи:
+
+```bash
+python scripts/setup_env.py            # создать или дополнить .env
+python scripts/setup_env.py --online   # проверить, что ключи принимаются
+```
+
+Где взять каждый ключ (Gemini, Tavily, GitHub, календари) и как подготовиться к защите:
+[docs/setup.md](docs/setup.md).
+
 ## Запуск на Windows
 
 Из корня `ai-t-team`. Нужен Python 3.12+. Обёртка `nemo.cmd` использует `.venv`,
@@ -226,5 +239,5 @@ node --test tests/frontend-chat.test.cjs tests/frontend-markdown.test.cjs
 отмена, инструменты, порядок задач и перенос старых данных. Проверки PostgreSQL
 и Docker требуют отдельного окружения.
 
-Дополнительные документы: [развёртывание](docs/deployment.md), [тесты](docs/testing.md),
+Дополнительные документы: [настройка ключей](docs/setup.md), [развёртывание](docs/deployment.md), [тесты](docs/testing.md),
 [схема БД](docs/db-schema.md), [протокол запуска инструментов в песочнице](docs/tool-runner.md).

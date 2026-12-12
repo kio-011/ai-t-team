@@ -32,11 +32,12 @@ sudo usermod -aG docker "$USER"   # перелогиниться
 
 git clone <repo-url> nemo
 cd nemo
-cp .env.example .env
+python scripts/setup_env.py   # создаёт .env, генерирует секреты; ключи: docs/setup.md
 chmod 600 .env
 ```
 
-В `.env` обязательно заменить:
+Для публичного сервера в `.env` обязательно задать (в шаблоне раздел 6 закомментирован,
+для локального запуска хватает значений по умолчанию):
 
 - `POSTGRES_PASSWORD`
 - `LITELLM_MASTER_KEY`

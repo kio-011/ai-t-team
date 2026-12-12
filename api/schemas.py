@@ -75,3 +75,7 @@ class ReminderInput(TimezoneInput):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("Укажите время с часовым поясом")
         return value
+
+
+class GithubTokenInput(BaseModel):
+    token: str = Field(min_length=20, max_length=255, pattern=r"^[\x21-\x7e]+$")

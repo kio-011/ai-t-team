@@ -35,6 +35,7 @@ from .config import Settings
 from .db import (
     Base,
     Connection,
+    GithubConnection,
     Notification,
     OAuthState,
     PairCode,
@@ -53,6 +54,7 @@ from .schemas import (
     ConversationPinInput,
     ConversationRenameInput,
     Credentials,
+    GithubTokenInput,
     MessageInput,
     PairInput,
     ReminderInput,
@@ -435,9 +437,47 @@ def create_app(settings: Settings | None = None, gateway=None):
     @app.get(PREFIX + "/integrations")
     def integrations(user=Depends(current_user)):
         with sessions() as db:
+            github = db.get(GithubConnection, user.id)
             return {"google": {"configured": bool(settings.google_client_id and settings.google_client_secret and settings.encryption_key),
                                "connected": db.get(Connection, user.id) is not None},
+                    "github": {"configured": bool(settings.encryption_key), "connected": github is not None,
+                               "login": github.login if github else None},
                     "external_calendar": {"configured": bool(settings.external_calendar_url)}}
+
+    @app.post(PREFIX + "/integrations/github")
+    async def github_connect(payload: GithubTokenInput, user=Depends(current_user)):
+        """Личный токен GitHub: проверяется запросом к GitHub и хранится зашифрованным."""
+        if not settings.encryption_key:
+            fail(503, "encryption_not_configured", "Хранение токенов не настроено администратором")
+        token = payload.token
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                response = await client.get("https://api.github.com/user", headers={
+                    "Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
+                    "User-Agent": "nemo"})
+        except httpx.HTTPError:
+            fail(502, "github_unavailable", "GitHub сейчас недоступен. Повторите позже")
+        if response.status_code in (401, 403):
+            fail(400, "github_token_invalid", "GitHub не принял токен. Проверьте токен и срок его действия")
+        if response.status_code != 200:
+            fail(502, "github_unavailable", "GitHub сейчас недоступен. Повторите позже")
+        login = str(response.json().get("login", ""))[:80]
+        if not login:
+            fail(502, "github_unavailable", "GitHub вернул неожиданный ответ")
+        encrypted = Fernet(settings.encryption_key.encode()).encrypt(json.dumps({"token": token}).encode()).decode()
+        with sessions.begin() as db:
+            record = db.get(GithubConnection, user.id)
+            if record:
+                record.login, record.credentials = login, encrypted
+            else:
+                db.add(GithubConnection(user_id=user.id, login=login, credentials=encrypted))
+        return {"connected": True, "login": login}
+
+    @app.delete(PREFIX + "/integrations/github")
+    def github_disconnect(user=Depends(current_user)):
+        with sessions.begin() as db:
+            db.execute(delete(GithubConnection).where(GithubConnection.user_id == user.id))
+        return {"ok": True}
 
     @app.post(PREFIX + "/integrations/google/connect")
     def google_connect(request: Request, user=Depends(current_user)):

@@ -168,7 +168,10 @@ class Agent:
                     tool_call_ids=[call.id for call in message.tool_calls],
                 )
 
-        raise AgentError("iteration_limit", "Достигнут лимит запросов к модели.")
+        raise AgentError(
+            "iteration_limit",
+            f"Достигнут лимит шагов агента ({self._max_iterations}). Задача слишком большая: разбейте её на части.",
+        )
 
     def _emit(self, kind: str, context: ExecutionContext, **details: JsonValue) -> None:
         if self._events is not None:

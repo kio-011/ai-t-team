@@ -55,6 +55,15 @@ class Connection(Base):
     credentials: Mapped[str] = mapped_column(Text)
 
 
+class GithubConnection(Base):
+    """Личный токен GitHub пользователя: login открыт (для показа), токен зашифрован."""
+
+    __tablename__ = "interface_github_connections"
+    user_id: Mapped[str] = mapped_column(ForeignKey("interface_users.id"), primary_key=True)
+    login: Mapped[str] = mapped_column(String(80))
+    credentials: Mapped[str] = mapped_column(Text)
+
+
 class Reminder(Base):
     __tablename__ = "interface_reminders"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)

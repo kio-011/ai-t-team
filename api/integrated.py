@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import UUID, uuid4, uuid5
 
 import httpx
+from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import func, inspect, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -40,11 +41,30 @@ from runtime.service import RuntimeService
 from storage.database import Database
 from storage.models import MessageRow
 
-from .db import DevRecord, User
+from .db import DevRecord, GithubConnection, User
 from .security import fail
 from .shared import Conversation, SharedUser, Task, upgrade_dev_attachments, utcnow
 
 log = logging.getLogger("nemo")
+
+
+def env_int(name, default, low, high):
+    """Целое из переменной окружения в пределах [low, high]; при ошибке значение по умолчанию."""
+    try:
+        value = int(os.getenv(name, ""))
+    except ValueError:
+        return default
+    return min(max(value, low), high)
+
+
+def agent_max_iterations():
+    """Сколько обращений к модели допускается в одной задаче (NEMO_AGENT_MAX_ITERATIONS)."""
+    return env_int("NEMO_AGENT_MAX_ITERATIONS", 24, 1, 100)
+
+
+def task_timeout_seconds():
+    """Общий предел времени одной задачи (NEMO_TASK_TIMEOUT_SECONDS)."""
+    return env_int("NEMO_TASK_TIMEOUT_SECONDS", 600, 30, 3600)
 
 
 def aware(value):
@@ -91,10 +111,7 @@ class IntegratedGateway:
         self.github_retry = None
         self.github_retry_interval = 60.0
         self.instructions = SandboxInstructionLoader(self.runtime)
-        self.agent = Agent(self.llm, ToolExecutor(self.registry), memory=AgentMemory(self.memory),
-                           context_manager=AgentContext(self.memory,
-                               on_compacted=self.instructions.on_compacted),
-                           instructions=self.instructions)
+        self.agent = self._build_agent(self.registry)
         self.worker_id = str(uuid4())
         self.running = {}
         self.worker = None
@@ -102,6 +119,53 @@ class IntegratedGateway:
         self.backfill = None
         self.janitor_interval = 300.0
         self.stop = asyncio.Event()
+
+    def _build_agent(self, registry):
+        return Agent(self.llm, ToolExecutor(registry), memory=AgentMemory(self.memory),
+                     context_manager=AgentContext(self.memory, on_compacted=self.instructions.on_compacted),
+                     instructions=self.instructions, max_iterations=agent_max_iterations())
+
+    async def _user_github_token(self, user_id):
+        """Личный токен GitHub пользователя из БД (расшифрованный) или None."""
+        if not self.settings.encryption_key:
+            return None
+
+        def read():
+            with self.auth_sessions() as db:
+                record = db.get(GithubConnection, user_id)
+                return record.credentials if record else None
+
+        encrypted = await asyncio.to_thread(read)
+        if not encrypted:
+            return None
+        try:
+            data = Fernet(self.settings.encryption_key.encode()).decrypt(encrypted.encode())
+            return json.loads(data)["token"]
+        except (InvalidToken, ValueError, KeyError, TypeError):
+            log.warning("Токен GitHub пользователя не расшифрован: проверьте NEMO_ENCRYPTION_KEY")
+            return None
+
+    async def _agent_for(self, user_id):
+        """Агент задачи. Если у пользователя есть свой токен GitHub, инструменты GitHub
+        создаются под него и действуют только в этой задаче; общие (глобальные) убираются,
+        чтобы чужой токен не использовался вместо личного. Возвращает (агент, MCP-клиент)."""
+        token = await self._user_github_token(user_id)
+        if not token:
+            return self.agent, None
+        registry = ToolRegistry()
+        registry.register_many(d for d in self.registry.definitions() if not d.name.startswith("github__"))
+        client = github_mcp_client(self.http, token=token)
+        try:
+            await register_github_tools(client, registry)
+        except asyncio.CancelledError:
+            await self._close_mcp(client)
+            raise
+        except (MCPError, httpx.HTTPError, ValueError) as exc:
+            log.warning("GitHub пользователя недоступен (%s): задача продолжится без него",
+                        exc.info.code if isinstance(exc, MCPError) else "github_unavailable")
+            await self._close_mcp(client)
+            client = None
+        return self._build_agent(registry), client
 
     async def start(self):
         role = self.settings.role
@@ -403,13 +467,17 @@ class IntegratedGateway:
         token = active_context.set(request)
         input_token = active_input.set({"attachments": task.attachments or [], "user_content": task.message})
         status, content, error = "failed", None, "Не удалось выполнить задачу"
+        github_client = None
         try:
             # Спан task.run продолжает трассу web: родитель берётся из traceparent задачи.
             with span_from_traceparent(
                 "task.run", task.traceparent,
                 {"task_id": str(task.id), "user_id": str(task.user_id), "source": task.source},
             ) as task_span:
-                result = await asyncio.wait_for(self.agent.run(request, cancel_event=signal), timeout=300)
+                agent, github_client = await self._agent_for(str(task.user_id))
+                set_span_attributes(task_span, personal_github=github_client is not None)
+                result = await asyncio.wait_for(
+                    agent.run(request, cancel_event=signal), timeout=task_timeout_seconds())
                 set_span_attributes(task_span, status=result.status)
                 if result.status == "failed":
                     mark_span_error(task_span, result.error.code if result.error else "failed")
@@ -424,6 +492,8 @@ class IntegratedGateway:
         except Exception as exc:
             log.error("Agent task failed: %s", type(exc).__name__)
         finally:
+            if github_client is not None:
+                await self._close_mcp(github_client)
             monitor.cancel()
             with suppress(asyncio.CancelledError, Exception):
                 await monitor
